@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, FileText, FolderOpen, Settings, Camera, Cloud, LogIn } from 'lucide-react';
+import { Calendar, FileText, FolderOpen, Settings, Camera, Cloud, LogIn, QrCode } from 'lucide-react';
 import GmbLogoSvg from './components/GmbLogoSvg.jsx';
+import InstallAppModal from './components/InstallAppModal.jsx';
 import MobileModeChooser from './components/scanner/MobileModeChooser.jsx';
 import PhoneScannerView from './components/scanner/PhoneScannerView.jsx';
 import StudioSettingsView from './components/settings/StudioSettingsView.jsx';
@@ -31,12 +32,32 @@ export default function App() {
   const [studioSettings, setStudioSettings] = useState(loadLocalSettings);
   const [reportData, setReportData] = useState(createEmptyReport);
   const [statusMsg, setStatusMsg] = useState('');
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [showInstallModal, setShowInstallModal] = useState(false);
 
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth <= 768);
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+    };
   }, []);
+
+  const handleInstallApp = async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    await deferredPrompt.userChoice;
+    setDeferredPrompt(null);
+    setShowInstallModal(false);
+  };
 
   const handleConnectDrive = () => {
     const clientId = getStoredClientId();
@@ -128,6 +149,14 @@ export default function App() {
         </nav>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setShowInstallModal(true)}
+            title="Installa app e QR Code"
+          >
+            <QrCode size={16} /> Installa / QR
+          </button>
           {isMobile && (
             <button type="button" className="btn" onClick={() => setMobileMode('scanner')}>
               <Camera size={16} /> Scanner
@@ -185,6 +214,14 @@ export default function App() {
           />
         )}
       </main>
+
+      {showInstallModal && (
+        <InstallAppModal
+          deferredPrompt={deferredPrompt}
+          onInstallClick={handleInstallApp}
+          onClose={() => setShowInstallModal(false)}
+        />
+      )}
     </div>
   );
 }
