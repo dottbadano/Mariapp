@@ -79,7 +79,7 @@ export default function App() {
         <div className="card">
           <h2>Modalità Scanner per Desktop</h2>
           <p className="muted" style={{ marginBottom: 16 }}>
-            Modulo fotocamera pronto al collegamento nel prossimo blocco.
+            Modulo fotocamera in arrivo nel Blocco 7.
           </p>
           <button type="button" className="btn" onClick={() => setMobileMode('app')}>
             Torna a MariApp completa
@@ -169,6 +169,8 @@ export default function App() {
           <ReportEditor
             report={reportData}
             locations={studioSettings.locations || []}
+            studioSettings={studioSettings}
+            driveConnected={driveConnected}
             onChange={setReportData}
           />
         )}
