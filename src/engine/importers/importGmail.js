@@ -1,6 +1,9 @@
 import { getStoredClientId } from '../googleDrive.js';
 
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const GMAIL_TOKEN_KEY = 'mariapp_gmail_token';
+const GMAIL_EXP_KEY = 'mariapp_gmail_token_exp';
+const GMAIL_CONSENT_KEY = 'mariapp_gmail_consented';
 
 const SYSTEM_INSTRUCTION = `Sei un estrattore di prenotazioni mediche da email.
 Analizza le email fornite ed estrai SOLO le prenotazioni di visite reali in un array JSON valido:
@@ -19,20 +22,42 @@ Analizza le email fornite ed estrai SOLO le prenotazioni di visite reali in un a
 ]
 Se nessuna email contiene prenotazioni, restituisci [].`;
 
+function getSavedGmailToken() {
+  try {
+    const token = localStorage.getItem(GMAIL_TOKEN_KEY);
+    const exp = Number(localStorage.getItem(GMAIL_EXP_KEY) || 0);
+    if (token && Date.now() < exp) return token;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 function requestGmailReadToken(clientId) {
+  const cached = getSavedGmailToken();
+  if (cached) return Promise.resolve(cached);
+
   return new Promise((resolve, reject) => {
     if (!window.google?.accounts?.oauth2 || !clientId) {
       return reject(new Error('Google Client ID non configurato.'));
     }
+    const alreadyConsented = localStorage.getItem(GMAIL_CONSENT_KEY) === '1';
     const client = window.google.accounts.oauth2.initTokenClient({
       client_id: clientId,
       scope: 'https://www.googleapis.com/auth/gmail.readonly',
       callback: (resp) => {
-        if (resp?.access_token) resolve(resp.access_token);
-        else reject(new Error('Accesso Gmail annullato o negato.'));
+        if (resp?.access_token) {
+          const ttl = Math.max(60, Number(resp.expires_in || 3500) - 120);
+          localStorage.setItem(GMAIL_TOKEN_KEY, resp.access_token);
+          localStorage.setItem(GMAIL_EXP_KEY, String(Date.now() + ttl * 1000));
+          localStorage.setItem(GMAIL_CONSENT_KEY, '1');
+          resolve(resp.access_token);
+        } else {
+          reject(new Error('Accesso Gmail annullato o negato.'));
+        }
       },
     });
-    client.requestAccessToken({ prompt: 'consent' });
+    client.requestAccessToken({ prompt: alreadyConsented ? '' : 'consent' });
   });
 }
 
@@ -49,6 +74,11 @@ export async function importVisitsFromGmail({ query = 'prenotazione OR visita OR
     `${GMAIL_API}/messages?maxResults=12&q=${encodeURIComponent(query)}`,
     { headers: { Authorization: `Bearer ${gmailToken}` } }
   );
+  if (listRes.status === 401) {
+    localStorage.removeItem(GMAIL_TOKEN_KEY);
+    localStorage.removeItem(GMAIL_EXP_KEY);
+    throw new Error('Sessione Gmail scaduta: clicca di nuovo "Sincronizza da Gmail".');
+  }
   if (!listRes.ok) throw new Error(`Errore lettura Gmail (${listRes.status}).`);
 
   const listData = await listRes.json();
