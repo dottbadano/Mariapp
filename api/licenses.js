@@ -68,13 +68,16 @@ function evaluateLicense(email, row) {
       status: 'active',
       expiresAt: null,
       daysLeft: null,
+      proBilling: true,
       reason: 'ok',
     };
   }
 
   if (!row) {
-    return { allowed: false, role: 'guest', email, reason: 'not_found' };
+    return { allowed: false, role: 'guest', email, proBilling: false, reason: 'not_found' };
   }
+
+  const proBilling = Boolean(row.pro_billing);
 
   if (row.status !== 'active') {
     return {
@@ -83,6 +86,7 @@ function evaluateLicense(email, row) {
       email,
       fullName: row.full_name || '',
       expiresAt: row.expires_at || null,
+      proBilling,
       reason: 'suspended',
     };
   }
@@ -97,6 +101,7 @@ function evaluateLicense(email, row) {
         fullName: row.full_name || '',
         expiresAt: row.expires_at,
         daysLeft: 0,
+        proBilling,
         reason: 'expired',
       };
     }
@@ -110,6 +115,7 @@ function evaluateLicense(email, row) {
       status: 'active',
       expiresAt: row.expires_at,
       daysLeft,
+      proBilling,
       reason: 'ok',
     };
   }
@@ -122,6 +128,7 @@ function evaluateLicense(email, row) {
     status: 'active',
     expiresAt: null,
     daysLeft: null,
+    proBilling,
     reason: 'ok',
   };
 }
@@ -162,6 +169,7 @@ export default async function handler(req, res) {
         role: email === OWNER_EMAIL ? 'owner' : 'doctor',
         status: body.status === 'suspended' ? 'suspended' : 'active',
         expires_at: body.expiresAt ? String(body.expiresAt).slice(0, 10) : null,
+        pro_billing: email === OWNER_EMAIL ? true : Boolean(body.proBilling),
         notes: String(body.notes || '').trim(),
       };
       const saved = await sbFetch('mariapp_licenses?on_conflict=email', {
@@ -178,6 +186,7 @@ export default async function handler(req, res) {
       const patch = {};
       if (body.status !== undefined) patch.status = body.status;
       if (body.expiresAt !== undefined) patch.expires_at = body.expiresAt || null;
+      if (body.proBilling !== undefined) patch.pro_billing = Boolean(body.proBilling);
       if (body.fullName !== undefined) patch.full_name = String(body.fullName).trim();
       if (body.notes !== undefined) patch.notes = String(body.notes).trim();
 
