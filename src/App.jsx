@@ -3,6 +3,7 @@ import { Calendar, FileText, FolderOpen, Settings, Camera, Cloud, LogIn } from '
 import GmbLogoSvg from './components/GmbLogoSvg.jsx';
 import MobileModeChooser from './components/scanner/MobileModeChooser.jsx';
 import StudioSettingsView from './components/settings/StudioSettingsView.jsx';
+import ReportEditor, { createEmptyReport } from './components/report/ReportEditor.jsx';
 import { DEFAULT_STUDIO_SETTINGS } from './config/studioDefaults.js';
 import {
   getStoredClientId,
@@ -22,11 +23,12 @@ function loadLocalSettings() {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('agenda');
+  const [activeTab, setActiveTab] = useState('report');
   const [mobileMode, setMobileMode] = useState(null);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [driveConnected, setDriveConnected] = useState(false);
   const [studioSettings, setStudioSettings] = useState(loadLocalSettings);
+  const [reportData, setReportData] = useState(createEmptyReport);
   const [statusMsg, setStatusMsg] = useState('');
 
   useEffect(() => {
@@ -156,7 +158,7 @@ export default function App() {
 
         {activeTab === 'agenda' && (
           <div className="card">
-            <h2>Agenda & Ambulatori</h2>
+            <h2>Agenda &amp; Ambulatori</h2>
             <p className="muted">
               Sedi configurate: {(studioSettings.locations || []).map((l) => l.name).join(' · ')}.
             </p>
@@ -164,12 +166,11 @@ export default function App() {
         )}
 
         {activeTab === 'report' && (
-          <div className="card">
-            <h2>Referto Specialistico</h2>
-            <p className="muted">
-              Editor referto stile Ghisolfi e calcolatori PSA/PSADT/PSAD in arrivo nel Blocco 5.
-            </p>
-          </div>
+          <ReportEditor
+            report={reportData}
+            locations={studioSettings.locations || []}
+            onChange={setReportData}
+          />
         )}
 
         {activeTab === 'archive' && (
