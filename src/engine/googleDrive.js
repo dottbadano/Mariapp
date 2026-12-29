@@ -14,6 +14,10 @@ export function getStoredClientId() {
   ).trim();
 }
 
+export function getDriveAccessToken() {
+  return accessToken;
+}
+
 export function initGoogleAuth(clientId, onToken) {
   if (!window.google?.accounts?.oauth2 || !clientId) return false;
   tokenClient = window.google.accounts.oauth2.initTokenClient({
