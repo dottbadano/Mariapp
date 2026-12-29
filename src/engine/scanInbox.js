@@ -18,14 +18,12 @@ function blobToBase64(blob) {
   });
 }
 
-export async function sendScansToDesktop(blobs = []) {
+export async function sendScanPdfToDesktop(pdfBlob, fileName = null) {
   const { scanInboxId } = await ensureMariAppFolders();
-  const stamp = Date.now();
-  for (let i = 0; i < blobs.length; i++) {
-    const name = `scan_${stamp}_p${i + 1}.jpg`;
-    await uploadBlobToFolder(name, blobs[i], 'image/jpeg', scanInboxId);
-  }
-  return blobs.length;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const name = fileName || `Referto_Scansionato_${stamp}.pdf`;
+  await uploadBlobToFolder(name, pdfBlob, 'application/pdf', scanInboxId);
+  return name;
 }
 
 export async function pullScansFromDesktopInbox() {
@@ -54,7 +52,7 @@ export async function pullScansFromDesktopInbox() {
     imported.push({
       id: `inbox-${file.id}`,
       name: file.name,
-      mimeType: file.mimeType || 'image/jpeg',
+      mimeType: file.mimeType || 'application/pdf',
       base64,
     });
 
