@@ -57,7 +57,7 @@ const TAB_META = {
   },
   licenses: {
     title: 'Gestione Licenze Medici',
-    subtitle: 'Controllo accessi, creazione account medici e gestione scadenze',
+    subtitle: 'Controllo accessi, creazione account medici, scadenze e moduli Pro',
   },
 };
 
@@ -122,6 +122,7 @@ export default function App() {
       if (!lic.allowed) return;
 
       const isOwner = lic.role === 'owner';
+      const hasProBilling = isOwner || Boolean(lic.proBilling);
       const baseDefaults = isOwner
         ? DEFAULT_STUDIO_SETTINGS
         : createBlankDoctorSettings(lic.email, lic.fullName);
@@ -148,14 +149,16 @@ export default function App() {
         // Prima connessione
       }
 
-      try {
-        const savedBilling = await loadJsonFile('registro_economico.json');
-        if (Array.isArray(savedBilling?.entries)) {
-          setBillingEntries(savedBilling.entries);
-          localStorage.setItem('mariapp_billing_entries', JSON.stringify(savedBilling.entries));
+      if (hasProBilling) {
+        try {
+          const savedBilling = await loadJsonFile('registro_economico.json');
+          if (Array.isArray(savedBilling?.entries)) {
+            setBillingEntries(savedBilling.entries);
+            localStorage.setItem('mariapp_billing_entries', JSON.stringify(savedBilling.entries));
+          }
+        } catch {
+          // Prima connessione
         }
-      } catch {
-        // Prima connessione
       }
     } catch (err) {
       setLicenseError(err.message);
@@ -325,7 +328,9 @@ export default function App() {
   }
 
   const isOwner = license.role === 'owner';
-  const currentMeta = TAB_META[activeTab] || TAB_META.agenda;
+  const hasProBilling = isOwner || Boolean(license.proBilling);
+  const safeTab = activeTab === 'billing' && !hasProBilling ? 'agenda' : activeTab;
+  const currentMeta = TAB_META[safeTab] || TAB_META.agenda;
   const todayLabel = new Date().toLocaleDateString('it-IT', {
     weekday: 'short',
     day: '2-digit',
@@ -353,35 +358,37 @@ export default function App() {
           <nav className="nav-tabs" aria-label="Navigazione principale">
             <button
               type="button"
-              className={`nav-btn ${activeTab === 'agenda' ? 'active' : ''}`}
+              className={`nav-btn ${safeTab === 'agenda' ? 'active' : ''}`}
               onClick={() => setActiveTab('agenda')}
             >
               <Calendar size={15} /> Agenda
             </button>
             <button
               type="button"
-              className={`nav-btn ${activeTab === 'report' ? 'active' : ''}`}
+              className={`nav-btn ${safeTab === 'report' ? 'active' : ''}`}
               onClick={() => setActiveTab('report')}
             >
               <FileText size={15} /> Referto
             </button>
             <button
               type="button"
-              className={`nav-btn ${activeTab === 'archive' ? 'active' : ''}`}
+              className={`nav-btn ${safeTab === 'archive' ? 'active' : ''}`}
               onClick={() => setActiveTab('archive')}
             >
               <FolderOpen size={15} /> Archivio
             </button>
+            {hasProBilling && (
+              <button
+                type="button"
+                className={`nav-btn ${safeTab === 'billing' ? 'active' : ''}`}
+                onClick={() => setActiveTab('billing')}
+              >
+                <Receipt size={15} /> Contabilità
+              </button>
+            )}
             <button
               type="button"
-              className={`nav-btn ${activeTab === 'billing' ? 'active' : ''}`}
-              onClick={() => setActiveTab('billing')}
-            >
-              <Receipt size={15} /> Contabilità
-            </button>
-            <button
-              type="button"
-              className={`nav-btn ${activeTab === 'settings' ? 'active' : ''}`}
+              className={`nav-btn ${safeTab === 'settings' ? 'active' : ''}`}
               onClick={() => setActiveTab('settings')}
             >
               <Settings size={15} /> Impostazioni
@@ -389,7 +396,7 @@ export default function App() {
             {isOwner && (
               <button
                 type="button"
-                className={`nav-btn ${activeTab === 'licenses' ? 'active' : ''}`}
+                className={`nav-btn ${safeTab === 'licenses' ? 'active' : ''}`}
                 onClick={() => setActiveTab('licenses')}
               >
                 <KeyRound size={15} /> Licenze
@@ -452,7 +459,7 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'agenda' && (
+        {safeTab === 'agenda' && (
           <AgendaView
             visits={visits}
             locations={studioSettings.locations || []}
@@ -463,7 +470,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'report' && (
+        {safeTab === 'report' && (
           <ReportEditor
             report={reportData}
             locations={studioSettings.locations || []}
@@ -473,11 +480,11 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'archive' && (
+        {safeTab === 'archive' && (
           <ArchiveView driveConnected={driveConnected} />
         )}
 
-        {activeTab === 'billing' && (
+        {safeTab === 'billing' && hasProBilling && (
           <BillingView
             entries={billingEntries}
             studioSettings={studioSettings}
@@ -488,14 +495,14 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'settings' && (
+        {safeTab === 'settings' && (
           <StudioSettingsView
             settings={studioSettings}
             onSaveSettings={setStudioSettings}
           />
         )}
 
-        {activeTab === 'licenses' && isOwner && (
+        {safeTab === 'licenses' && isOwner && (
           <LicenseManagerView />
         )}
       </main>
