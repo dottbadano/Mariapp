@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, FileText, FolderOpen, Settings, Camera, Cloud, LogIn, QrCode } from 'lucide-react';
+import {
+  Calendar,
+  FileText,
+  FolderOpen,
+  Settings,
+  Camera,
+  LogIn,
+  QrCode,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import GmbLogoSvg from './components/GmbLogoSvg.jsx';
 import InstallAppModal from './components/InstallAppModal.jsx';
 import MobileModeChooser from './components/scanner/MobileModeChooser.jsx';
@@ -16,6 +26,25 @@ import {
   isDriveConnected,
   loadJsonFile,
 } from './engine/googleDrive.js';
+
+const TAB_META = {
+  agenda: {
+    title: 'Agenda & Ambulatori',
+    subtitle: 'Gestione appuntamenti, sedi operative e importazione visite',
+  },
+  report: {
+    title: 'Refertazione Specialistica',
+    subtitle: 'Acquisizione documentale, calcolatori clinici ed esportazione PDF A4',
+  },
+  archive: {
+    title: 'Archivio Pazienti',
+    subtitle: 'Consultazione storico referti salvati sul tuo Google Drive',
+  },
+  settings: {
+    title: 'Impostazioni Studio',
+    subtitle: 'Intestazione, sedi ambulatoriali, segreterie e chiave AI personale',
+  },
+};
 
 function loadLocalSettings() {
   try {
@@ -108,7 +137,7 @@ export default function App() {
     }
     const ok = initGoogleAuth(clientId, async () => {
       setDriveConnected(true);
-      setStatusMsg('Google Drive connesso.');
+      setStatusMsg('Google Drive connesso e sincronizzato.');
       await syncFromDrive();
     });
     if (ok) requestDriveToken();
@@ -151,78 +180,108 @@ export default function App() {
     );
   }
 
+  const currentMeta = TAB_META[activeTab] || TAB_META.agenda;
+  const todayLabel = new Date().toLocaleDateString('it-IT', {
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand">
-          <GmbLogoSvg width={48} />
-          <div>
-            <div className="brand-title">MariApp</div>
-            <div className="brand-sub">{studioSettings.doctorName}</div>
+        <div className="topbar-inner">
+          <div className="brand">
+            <div className="brand-logo-wrap">
+              <GmbLogoSvg width={42} />
+            </div>
+            <div>
+              <div className="brand-title">MariApp</div>
+              <div className="brand-sub">
+                {studioSettings.doctorName} · {studioSettings.specialty}
+              </div>
+            </div>
           </div>
-        </div>
 
-        <nav className="nav-tabs">
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'agenda' ? 'active' : ''}`}
-            onClick={() => setActiveTab('agenda')}
-          >
-            <Calendar size={16} /> Agenda
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'report' ? 'active' : ''}`}
-            onClick={() => setActiveTab('report')}
-          >
-            <FileText size={16} /> Referto
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'archive' ? 'active' : ''}`}
-            onClick={() => setActiveTab('archive')}
-          >
-            <FolderOpen size={16} /> Archivio
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'settings' ? 'active' : ''}`}
-            onClick={() => setActiveTab('settings')}
-          >
-            <Settings size={16} /> Impostazioni
-          </button>
-        </nav>
+          <nav className="nav-tabs" aria-label="Navigazione principale">
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'agenda' ? 'active' : ''}`}
+              onClick={() => setActiveTab('agenda')}
+            >
+              <Calendar size={15} /> Agenda
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'report' ? 'active' : ''}`}
+              onClick={() => setActiveTab('report')}
+            >
+              <FileText size={15} /> Referto
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'archive' ? 'active' : ''}`}
+              onClick={() => setActiveTab('archive')}
+            >
+              <FolderOpen size={15} /> Archivio
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'settings' ? 'active' : ''}`}
+              onClick={() => setActiveTab('settings')}
+            >
+              <Settings size={15} /> Impostazioni
+            </button>
+          </nav>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setShowInstallModal(true)}
-            title="Installa app e QR Code"
-          >
-            <QrCode size={16} /> Installa / QR
-          </button>
-          {isMobile && (
-            <button type="button" className="btn" onClick={() => setMobileMode('scanner')}>
-              <Camera size={16} /> Scanner
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setShowInstallModal(true)}
+              title="Installa app e QR Code"
+            >
+              <QrCode size={15} /> Installa / QR
             </button>
-          )}
-          {driveConnected ? (
-            <span className="badge ok">
-              <Cloud size={14} /> Drive attivo
-            </span>
-          ) : (
-            <button type="button" className="btn btn-primary" onClick={handleConnectDrive}>
-              <LogIn size={15} /> Accedi con Google
-            </button>
-          )}
+            {isMobile && (
+              <button type="button" className="btn" onClick={() => setMobileMode('scanner')}>
+                <Camera size={15} /> Scanner
+              </button>
+            )}
+            {driveConnected ? (
+              <span className="badge ok">
+                <span className="live-dot" /> Drive attivo
+              </span>
+            ) : (
+              <button type="button" className="btn btn-primary" onClick={handleConnectDrive}>
+                <LogIn size={15} /> Accedi con Google
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
       <main className="main-content">
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">{currentMeta.title}</h1>
+            <p className="page-subtitle">{currentMeta.subtitle}</p>
+          </div>
+          <span className="page-meta-pill">{todayLabel}</span>
+        </div>
+
         {statusMsg && (
-          <div className="card" style={{ padding: '12px 16px' }}>
-            <strong>Stato:</strong> {statusMsg}
+          <div className="status-banner">
+            <span>{statusMsg}</span>
+            <button
+              type="button"
+              onClick={() => setStatusMsg('')}
+              style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--muted)', display: 'inline-flex' }}
+              aria-label="Chiudi avviso"
+            >
+              <X size={15} />
+            </button>
           </div>
         )}
 
@@ -258,6 +317,17 @@ export default function App() {
           />
         )}
       </main>
+
+      <footer className="app-footer">
+        <div className="app-footer-inner">
+          <span>
+            {studioSettings.doctorName} · {studioSettings.orderCode}
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <ShieldCheck size={14} /> Zero server clinici · Archivio diretto su Google Drive
+          </span>
+        </div>
+      </footer>
 
       {showInstallModal && (
         <InstallAppModal
