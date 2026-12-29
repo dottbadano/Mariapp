@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { KeyRound, Save, CheckCircle2, ExternalLink } from 'lucide-react';
+import LetterheadBuilder from './LetterheadBuilder.jsx';
 import ClinicLocationsManager from './ClinicLocationsManager.jsx';
 import SecretaryManager from './SecretaryManager.jsx';
 import { getStoredClientId, isDriveConnected, saveJsonFile } from '../../engine/googleDrive.js';
@@ -13,6 +14,11 @@ export default function StudioSettingsView({ settings, onSaveSettings }) {
   const [verifyMsg, setVerifyMsg] = useState('');
   const [saveMsg, setSaveMsg] = useState('');
   const [verifying, setVerifying] = useState(false);
+
+  useEffect(() => {
+    setForm(settings);
+    if (settings.geminiApiKey) setGeminiKey(settings.geminiApiKey);
+  }, [settings]);
 
   const handleVerifyKey = async () => {
     if (!geminiKey.trim()) {
@@ -56,7 +62,7 @@ export default function StudioSettingsView({ settings, onSaveSettings }) {
     if (isDriveConnected()) {
       try {
         await saveJsonFile('studio_settings.json', updated);
-        setSaveMsg('Impostazioni salvate localmente e sincronizzate su Google Drive.');
+        setSaveMsg('Impostazioni e carta intestata salvate localmente e su Google Drive.');
       } catch (err) {
         setSaveMsg(`Salvate in locale. Errore sync Drive: ${err.message}`);
       }
@@ -69,7 +75,7 @@ export default function StudioSettingsView({ settings, onSaveSettings }) {
     <div>
       <div className="card">
         <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <KeyRound size={18} /> Chiave Gemini Personale (BYOK) & Google Drive
+          <KeyRound size={18} /> Chiave Gemini Personale (BYOK) &amp; Google Drive
         </h2>
         <p className="muted" style={{ marginBottom: 12 }}>
           La chiave viene salvata nel tuo Google Drive personale e non resta mai sui server.
@@ -112,68 +118,7 @@ export default function StudioSettingsView({ settings, onSaveSettings }) {
         />
       </div>
 
-      <div className="card">
-        <h2>Intestazione Referto & Modalità Stampa</h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginTop: 10 }}>
-          <input
-            type="text"
-            placeholder="Nome Medico"
-            value={form.doctorName}
-            onChange={(e) => setForm({ ...form, doctorName: e.target.value })}
-            style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)' }}
-          />
-          <input
-            type="text"
-            placeholder="Specializzazione"
-            value={form.specialty}
-            onChange={(e) => setForm({ ...form, specialty: e.target.value })}
-            style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)' }}
-          />
-          <input
-            type="text"
-            placeholder="Struttura / Affiliazione"
-            value={form.affiliation}
-            onChange={(e) => setForm({ ...form, affiliation: e.target.value })}
-            style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)' }}
-          />
-          <input
-            type="text"
-            placeholder="Telefono"
-            value={form.phone}
-            onChange={(e) => setForm({ ...form, phone: e.target.value })}
-            style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)' }}
-          />
-          <input
-            type="email"
-            placeholder="Email"
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-            style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)' }}
-          />
-          <input
-            type="text"
-            placeholder="Ordine Medici (es. OMGE 15162)"
-            value={form.orderCode}
-            onChange={(e) => setForm({ ...form, orderCode: e.target.value })}
-            style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)' }}
-          />
-        </div>
-
-        <div style={{ marginTop: 14 }}>
-          <label style={{ fontSize: '0.85rem', fontWeight: 600, display: 'block', marginBottom: 4 }}>
-            Modalità carta intestata PDF
-          </label>
-          <select
-            value={form.printMode}
-            onChange={(e) => setForm({ ...form, printMode: e.target.value })}
-            style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)', minWidth: 260 }}
-          >
-            <option value="digital_header">Carta intestata digitale con logo GMB</option>
-            <option value="text_only">Solo intestazione testuale</option>
-            <option value="preprinted">Foglio prestampato fisico (margini mm)</option>
-          </select>
-        </div>
-      </div>
+      <LetterheadBuilder form={form} onChange={setForm} />
 
       <ClinicLocationsManager
         locations={form.locations || []}
