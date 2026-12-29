@@ -7,6 +7,7 @@ import PhoneScannerView from './components/scanner/PhoneScannerView.jsx';
 import StudioSettingsView from './components/settings/StudioSettingsView.jsx';
 import ReportEditor, { createEmptyReport } from './components/report/ReportEditor.jsx';
 import AgendaView from './components/agenda/AgendaView.jsx';
+import ArchiveView from './components/archive/ArchiveView.jsx';
 import { DEFAULT_STUDIO_SETTINGS } from './config/studioDefaults.js';
 import {
   getStoredClientId,
@@ -247,10 +248,7 @@ export default function App() {
         )}
 
         {activeTab === 'archive' && (
-          <div className="card">
-            <h2>Archivio Pazienti</h2>
-            <p className="muted">Storico PDF salvati sul tuo Google Drive (in arrivo nel Blocco 9).</p>
-          </div>
+          <ArchiveView driveConnected={driveConnected} />
         )}
 
         {activeTab === 'settings' && (
