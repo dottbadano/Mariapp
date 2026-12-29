@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Upload, Camera, RefreshCw, Sparkles, X, AlertTriangle, Check } from 'lucide-react';
+import { Upload, Camera, RefreshCw, X, AlertTriangle, Check } from 'lucide-react';
+import MagicLampIcon from '../icons/MagicLampIcon.jsx';
 import { pullScansFromDesktopInbox } from '../../engine/scanInbox.js';
 import { generateDocumentSummary } from '../../engine/aiSummary.js';
 
@@ -23,6 +24,7 @@ export default function ClinicalTextImporter({
   const [pastedText, setPastedText] = useState('');
   const [summary, setSummary] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [genieFlash, setGenieFlash] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -72,9 +74,12 @@ export default function ClinicalTextImporter({
     e.target.value = '';
   };
 
-  const handleRunSummary = async () => {
+  const handleRunRecap = async () => {
+    setGenieFlash(true);
+    setTimeout(() => setGenieFlash(false), 1800);
+
     if (!attachments.length && !pastedText.trim()) {
-      setMsg('Carica almeno un documento, una foto o incolla del testo prima di avviare la Sintesi AI.');
+      setMsg('Carica almeno un documento, una foto o incolla del testo prima di avviare il Recap.');
       return;
     }
     setBusy(true);
@@ -90,7 +95,7 @@ export default function ClinicalTextImporter({
       });
       setSummary(result);
     } catch (err) {
-      setMsg(`Errore Sintesi AI: ${err.message}`);
+      setMsg(`Errore Recap: ${err.message}`);
     } finally {
       setBusy(false);
     }
@@ -99,7 +104,7 @@ export default function ClinicalTextImporter({
   return (
     <div className="card" style={{ background: '#fafafa' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-        <h2 style={{ margin: 0, fontSize: '1.02rem' }}>Acquisizione Documenti &amp; Sintesi AI</h2>
+        <h2 style={{ margin: 0, fontSize: '1.02rem' }}>Acquisizione Documenti &amp; Recap</h2>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input
             ref={camInputRef}
@@ -157,8 +162,9 @@ export default function ClinicalTextImporter({
       />
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button type="button" className="btn btn-primary" onClick={handleRunSummary} disabled={busy}>
-          <Sparkles size={16} /> {busy ? 'Analisi in corso...' : 'Sintesi AI'}
+        <button type="button" className="btn btn-primary" onClick={handleRunRecap} disabled={busy}>
+          <MagicLampIcon size={20} active={busy || genieFlash} />
+          {busy ? 'Elaborazione...' : 'Recap'}
         </button>
         {(attachments.length > 0 || pastedText || summary) && (
           <button
@@ -182,7 +188,7 @@ export default function ClinicalTextImporter({
       {summary && (
         <div style={{ marginTop: 14, padding: 14, background: '#ffffff', border: '1px solid var(--border)', borderRadius: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-            <strong style={{ fontSize: '0.94rem' }}>Scheda Sintetica (solo uso interno a schermo)</strong>
+            <strong style={{ fontSize: '0.94rem' }}>Recap Documenti (solo uso interno a schermo)</strong>
             <button
               type="button"
               className="btn btn-primary"
