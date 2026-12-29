@@ -20,7 +20,7 @@ export default function ReportActionBar({
     try {
       const refined = await refineReportText(report, studioSettings.geminiApiKey);
       onApplyRefined(refined);
-      setMsg('Testo del referto rifinito in prosa clinica. Controllalo prima di stampare.');
+      setMsg('Testo rifinito. Controllalo prima di stampare.');
     } catch (err) {
       setMsg(`Errore AI: ${err.message}`);
     } finally {
@@ -60,7 +60,7 @@ export default function ReportActionBar({
     <div className="card" style={{ background: '#f8fafc' }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <button type="button" className="btn" onClick={handleRefine} disabled={busyAi}>
-          <Sparkles size={16} /> {busyAi ? 'Rifinitura AI...' : 'Rifinisci con AI (stile Ghisolfi)'}
+          <Sparkles size={16} /> {busyAi ? 'Rifinitura AI...' : 'Rifinisci con AI'}
         </button>
 
         <button type="button" className="btn btn-primary" onClick={handleDownload}>
