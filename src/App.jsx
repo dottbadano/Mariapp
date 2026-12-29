@@ -12,6 +12,7 @@ import {
   getStoredClientId,
   initGoogleAuth,
   requestDriveToken,
+  isDriveConnected,
   loadJsonFile,
 } from './engine/googleDrive.js';
 
@@ -39,13 +40,34 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('agenda');
   const [mobileMode, setMobileMode] = useState(null);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
-  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(() => isDriveConnected());
   const [studioSettings, setStudioSettings] = useState(loadLocalSettings);
   const [visits, setVisits] = useState(loadLocalVisits);
   const [reportData, setReportData] = useState(createEmptyReport);
   const [statusMsg, setStatusMsg] = useState('');
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
+
+  const syncFromDrive = async () => {
+    try {
+      const savedSettings = await loadJsonFile('studio_settings.json');
+      if (savedSettings) {
+        const merged = { ...DEFAULT_STUDIO_SETTINGS, ...savedSettings };
+        setStudioSettings(merged);
+        localStorage.setItem('mariapp_studio_settings', JSON.stringify(merged));
+        if (merged.geminiApiKey) {
+          localStorage.setItem('mariapp_gemini_api_key', merged.geminiApiKey);
+        }
+      }
+      const savedAgenda = await loadJsonFile('agenda_condivisa.json');
+      if (Array.isArray(savedAgenda?.visits)) {
+        setVisits(savedAgenda.visits);
+        localStorage.setItem('mariapp_agenda_visits', JSON.stringify(savedAgenda.visits));
+      }
+    } catch {
+      // Prima connessione o token scaduto
+    }
+  };
 
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth <= 768);
@@ -56,6 +78,10 @@ export default function App() {
       setDeferredPrompt(e);
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
+
+    if (isDriveConnected()) {
+      syncFromDrive();
+    }
 
     return () => {
       window.removeEventListener('resize', onResize);
@@ -82,24 +108,7 @@ export default function App() {
     const ok = initGoogleAuth(clientId, async () => {
       setDriveConnected(true);
       setStatusMsg('Google Drive connesso.');
-      try {
-        const savedSettings = await loadJsonFile('studio_settings.json');
-        if (savedSettings) {
-          const merged = { ...DEFAULT_STUDIO_SETTINGS, ...savedSettings };
-          setStudioSettings(merged);
-          localStorage.setItem('mariapp_studio_settings', JSON.stringify(merged));
-          if (merged.geminiApiKey) {
-            localStorage.setItem('mariapp_gemini_api_key', merged.geminiApiKey);
-          }
-        }
-        const savedAgenda = await loadJsonFile('agenda_condivisa.json');
-        if (Array.isArray(savedAgenda?.visits)) {
-          setVisits(savedAgenda.visits);
-          localStorage.setItem('mariapp_agenda_visits', JSON.stringify(savedAgenda.visits));
-        }
-      } catch {
-        // Prima connessione: file non ancora creati
-      }
+      await syncFromDrive();
     });
     if (ok) requestDriveToken();
   };
@@ -123,6 +132,8 @@ export default function App() {
   if (isMobile && mobileMode === null) {
     return (
       <MobileModeChooser
+        deferredPrompt={deferredPrompt}
+        onInstallClick={handleInstallApp}
         onChooseApp={() => setMobileMode('app')}
         onChooseScanner={() => setMobileMode('scanner')}
       />
