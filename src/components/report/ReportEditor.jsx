@@ -153,7 +153,6 @@ export default function ReportEditor({
           rows={2}
           value={report.anamnesiRemota}
           onChange={(e) => updateField('anamnesiRemota', e.target.value)}
-          placeholder="Comorbidità, pregressi interventi, allergie, familiarità..."
           style={{ width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border)', marginBottom: 14 }}
         />
 
@@ -169,7 +168,6 @@ export default function ReportEditor({
           rows={3}
           value={report.anamnesiUrologica}
           onChange={(e) => updateField('anamnesiUrologica', e.target.value)}
-          placeholder="Sintomatologia attuale, LUTS, nicturia, storia urologica..."
           style={{ width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border)', marginBottom: 14 }}
         />
 
@@ -180,7 +178,6 @@ export default function ReportEditor({
           rows={2}
           value={report.esameObiettivo}
           onChange={(e) => updateField('esameObiettivo', e.target.value)}
-          placeholder="DRE, esame obiettivo genitale/addominale..."
           style={{ width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border)', marginBottom: 14 }}
         />
 
@@ -191,7 +188,6 @@ export default function ReportEditor({
           rows={2}
           value={report.esamiStrumentali}
           onChange={(e) => updateField('esamiStrumentali', e.target.value)}
-          placeholder="Esami in visione (i valori della tabella PSA vengono aggiunti automaticamente in stampa)..."
           style={{ width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border)', marginBottom: 14 }}
         />
 
@@ -202,38 +198,45 @@ export default function ReportEditor({
           rows={2}
           value={report.ecografiaFast}
           onChange={(e) => updateField('ecografiaFast', e.target.value)}
-          placeholder="Lascia vuoto se non eseguita (la sezione verrà nascosta automaticamente nel PDF)..."
           style={{ width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border)', marginBottom: 14 }}
         />
 
         <div style={{ padding: 14, borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc' }}>
           <h3 style={{ fontSize: '0.94rem', marginBottom: 10 }}>CONCLUSIONI E TERAPIA</h3>
+          <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>
+            Conclusioni
+          </label>
           <textarea
             rows={2}
             value={report.conclusioni}
             onChange={(e) => updateField('conclusioni', e.target.value)}
-            placeholder="Sintesi del quadro clinico..."
             style={{ width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border)', marginBottom: 10 }}
           />
+          <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>
+            Terapia
+          </label>
           <textarea
             rows={2}
             value={report.terapia}
             onChange={(e) => updateField('terapia', e.target.value)}
-            placeholder="Terapia consigliata (con dosaggi e orari)..."
             style={{ width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border)', marginBottom: 10 }}
           />
+          <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>
+            Controlli
+          </label>
           <textarea
             rows={2}
             value={report.controlli}
             onChange={(e) => updateField('controlli', e.target.value)}
-            placeholder="Controlli / accertamenti (lascia vuoto se nessuno)..."
             style={{ width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border)', marginBottom: 10 }}
           />
+          <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>
+            Nota di sicurezza
+          </label>
           <input
             type="text"
             value={report.notaSicurezza}
             onChange={(e) => updateField('notaSicurezza', e.target.value)}
-            placeholder="Nota di sicurezza (es. segnali d'allarme per anticipare il controllo)..."
             style={{ width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border)' }}
           />
         </div>
