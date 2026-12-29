@@ -1,8 +1,9 @@
-import React from 'react';
-import { User, FileText } from 'lucide-react';
+import React, { useState } from 'react';
+import { User, FileText, Crosshair } from 'lucide-react';
 import ClinicalTextImporter from '../scanner/ClinicalTextImporter.jsx';
 import PsaTrackerTool, { getLatestPsa } from '../tools/PsaTrackerTool.jsx';
 import PsaDensityTool from '../tools/PsaDensityTool.jsx';
+import ProstateBiopsyPanel from '../tools/ProstateBiopsyPanel.jsx';
 import DrugTableEditor from './DrugTableEditor.jsx';
 import ReportActionBar from './ReportActionBar.jsx';
 
@@ -41,6 +42,8 @@ export default function ReportEditor({
   driveConnected = false,
   onChange,
 }) {
+  const [showBiopsy, setShowBiopsy] = useState(false);
+
   const updatePatient = (field, value) => {
     onChange({ ...report, patient: { ...report.patient, [field]: value } });
   };
@@ -71,6 +74,11 @@ export default function ReportEditor({
     onChange(next);
   };
 
+  const handleInsertBiopsyText = (text) => {
+    const prev = report.esamiStrumentali?.trim();
+    updateField('esamiStrumentali', prev ? `${prev}\n\n${text}` : text);
+  };
+
   const isMale = report.patient.sex === 'M';
   const latestPsa = getLatestPsa(report.psaRows);
 
@@ -87,14 +95,29 @@ export default function ReportEditor({
           <h2 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
             <User size={18} /> Anagrafica Paziente
           </h2>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onChange(createEmptyReport())}
-            style={{ fontSize: '0.82rem', padding: '6px 10px' }}
-          >
-            Nuovo referto vuoto
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {isMale && (
+              <button
+                type="button"
+                className={`btn ${showBiopsy ? 'btn-primary' : ''}`}
+                onClick={() => setShowBiopsy((v) => !v)}
+                style={{ fontSize: '0.82rem', padding: '6px 10px' }}
+              >
+                <Crosshair size={14} /> {showBiopsy ? 'Chiudi Biopsia Prostatica' : 'Biopsia Prostatica'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setShowBiopsy(false);
+                onChange(createEmptyReport());
+              }}
+              style={{ fontSize: '0.82rem', padding: '6px 10px' }}
+            >
+              Nuovo referto vuoto
+            </button>
+          </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
@@ -168,6 +191,10 @@ export default function ReportEditor({
             onChange={(prostate) => updateField('prostate', prostate)}
           />
         </div>
+      )}
+
+      {isMale && showBiopsy && (
+        <ProstateBiopsyPanel onInsertText={handleInsertBiopsyText} />
       )}
 
       <div className="card">
