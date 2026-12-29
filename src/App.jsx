@@ -3,6 +3,7 @@ import {
   Calendar,
   FileText,
   FolderOpen,
+  Receipt,
   Settings,
   Camera,
   LogIn,
@@ -21,6 +22,7 @@ import StudioSettingsView from './components/settings/StudioSettingsView.jsx';
 import ReportEditor, { createEmptyReport } from './components/report/ReportEditor.jsx';
 import AgendaView from './components/agenda/AgendaView.jsx';
 import ArchiveView from './components/archive/ArchiveView.jsx';
+import BillingView from './components/billing/BillingView.jsx';
 import LicenseManagerView from './components/admin/LicenseManagerView.jsx';
 import { DEFAULT_STUDIO_SETTINGS } from './config/studioDefaults.js';
 import {
@@ -45,9 +47,13 @@ const TAB_META = {
     title: 'Archivio Pazienti',
     subtitle: 'Consultazione storico referti salvati sul tuo Google Drive',
   },
+  billing: {
+    title: 'Contabilità & Ricevute',
+    subtitle: 'Registro Intramoenia (Lordo/Netto annuo), Ricevute PDF e Fatture in Cloud',
+  },
   settings: {
     title: 'Impostazioni Studio',
-    subtitle: 'Intestazione, sedi ambulatoriali, segreterie e chiave AI personale',
+    subtitle: 'Carta intestata, sedi ambulatoriali, segreterie e chiave AI personale',
   },
   licenses: {
     title: 'Gestione Licenze Medici',
@@ -71,24 +77,14 @@ function createBlankDoctorSettings(email = '', fullName = '') {
   };
 }
 
-function loadLocalSettings() {
+function loadLocalJson(key, fallback) {
   try {
-    const raw = localStorage.getItem('mariapp_studio_settings');
-    if (raw) return { ...DEFAULT_STUDIO_SETTINGS, ...JSON.parse(raw) };
-  } catch {
-    // ignore
-  }
-  return DEFAULT_STUDIO_SETTINGS;
-}
-
-function loadLocalVisits() {
-  try {
-    const raw = localStorage.getItem('mariapp_agenda_visits');
+    const raw = localStorage.getItem(key);
     if (raw) return JSON.parse(raw);
   } catch {
     // ignore
   }
-  return [];
+  return fallback;
 }
 
 export default function App() {
@@ -99,8 +95,12 @@ export default function App() {
   const [license, setLicense] = useState(null);
   const [checkingLicense, setCheckingLicense] = useState(() => isDriveConnected());
   const [licenseError, setLicenseError] = useState('');
-  const [studioSettings, setStudioSettings] = useState(loadLocalSettings);
-  const [visits, setVisits] = useState(loadLocalVisits);
+  const [studioSettings, setStudioSettings] = useState(() => ({
+    ...DEFAULT_STUDIO_SETTINGS,
+    ...loadLocalJson('mariapp_studio_settings', {}),
+  }));
+  const [visits, setVisits] = useState(() => loadLocalJson('mariapp_agenda_visits', []));
+  const [billingEntries, setBillingEntries] = useState(() => loadLocalJson('mariapp_billing_entries', []));
   const [reportData, setReportData] = useState(createEmptyReport);
   const [statusMsg, setStatusMsg] = useState('');
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -143,6 +143,16 @@ export default function App() {
         if (Array.isArray(savedAgenda?.visits)) {
           setVisits(savedAgenda.visits);
           localStorage.setItem('mariapp_agenda_visits', JSON.stringify(savedAgenda.visits));
+        }
+      } catch {
+        // Prima connessione
+      }
+
+      try {
+        const savedBilling = await loadJsonFile('registro_economico.json');
+        if (Array.isArray(savedBilling?.entries)) {
+          setBillingEntries(savedBilling.entries);
+          localStorage.setItem('mariapp_billing_entries', JSON.stringify(savedBilling.entries));
         }
       } catch {
         // Prima connessione
@@ -201,6 +211,7 @@ export default function App() {
       ...fresh.patient,
       lastName: visit.lastName || '',
       firstName: visit.firstName || '',
+      fiscalCode: visit.fiscalCode || '',
       sex: visit.sex === 'F' ? 'F' : 'M',
       birthDate: visit.birthDate || '',
       phone: visit.phone || '',
@@ -211,7 +222,6 @@ export default function App() {
     setActiveTab('report');
   };
 
-  // 1. Schermata di accesso iniziale (prima del login Google)
   if (!driveConnected) {
     return (
       <div className="mobile-chooser">
@@ -252,7 +262,6 @@ export default function App() {
     );
   }
 
-  // 2. Verifica licenza in corso
   if (checkingLicense) {
     return (
       <div className="mobile-chooser">
@@ -262,7 +271,6 @@ export default function App() {
     );
   }
 
-  // 3. Schermata blocco se licenza non attiva / scaduta / errore
   if (!license?.allowed) {
     const reasonText =
       license?.reason === 'expired'
@@ -295,7 +303,6 @@ export default function App() {
     );
   }
 
-  // 4. Scelta modalità su smartphone
   if (isMobile && mobileMode === null) {
     return (
       <MobileModeChooser
@@ -364,6 +371,13 @@ export default function App() {
               onClick={() => setActiveTab('archive')}
             >
               <FolderOpen size={15} /> Archivio
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${activeTab === 'billing' ? 'active' : ''}`}
+              onClick={() => setActiveTab('billing')}
+            >
+              <Receipt size={15} /> Contabilità
             </button>
             <button
               type="button"
@@ -461,6 +475,17 @@ export default function App() {
 
         {activeTab === 'archive' && (
           <ArchiveView driveConnected={driveConnected} />
+        )}
+
+        {activeTab === 'billing' && (
+          <BillingView
+            entries={billingEntries}
+            studioSettings={studioSettings}
+            currentReport={reportData}
+            driveConnected={driveConnected}
+            onChangeEntries={setBillingEntries}
+            onSaveStudioSettings={setStudioSettings}
+          />
         )}
 
         {activeTab === 'settings' && (
