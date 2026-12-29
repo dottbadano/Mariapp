@@ -8,6 +8,9 @@ import {
   LogIn,
   QrCode,
   ShieldCheck,
+  KeyRound,
+  Lock,
+  LogOut,
   X,
 } from 'lucide-react';
 import GmbLogoSvg from './components/GmbLogoSvg.jsx';
@@ -18,6 +21,7 @@ import StudioSettingsView from './components/settings/StudioSettingsView.jsx';
 import ReportEditor, { createEmptyReport } from './components/report/ReportEditor.jsx';
 import AgendaView from './components/agenda/AgendaView.jsx';
 import ArchiveView from './components/archive/ArchiveView.jsx';
+import LicenseManagerView from './components/admin/LicenseManagerView.jsx';
 import { DEFAULT_STUDIO_SETTINGS } from './config/studioDefaults.js';
 import {
   getStoredClientId,
@@ -26,6 +30,7 @@ import {
   isDriveConnected,
   loadJsonFile,
 } from './engine/googleDrive.js';
+import { fetchMyLicense } from './engine/licenseClient.js';
 
 const TAB_META = {
   agenda: {
@@ -44,7 +49,27 @@ const TAB_META = {
     title: 'Impostazioni Studio',
     subtitle: 'Intestazione, sedi ambulatoriali, segreterie e chiave AI personale',
   },
+  licenses: {
+    title: 'Gestione Licenze Medici',
+    subtitle: 'Controllo accessi, creazione account medici e gestione scadenze',
+  },
 };
+
+function createBlankDoctorSettings(email = '', fullName = '') {
+  return {
+    ...DEFAULT_STUDIO_SETTINGS,
+    doctorName: fullName || '',
+    specialty: '',
+    affiliation: '',
+    phone: '',
+    email: email || '',
+    orderCode: '',
+    useGmbLogo: false,
+    locations: [],
+    secretaries: [],
+    geminiApiKey: '',
+  };
+}
 
 function loadLocalSettings() {
   try {
@@ -71,6 +96,9 @@ export default function App() {
   const [mobileMode, setMobileMode] = useState(null);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [driveConnected, setDriveConnected] = useState(() => isDriveConnected());
+  const [license, setLicense] = useState(null);
+  const [checkingLicense, setCheckingLicense] = useState(() => isDriveConnected());
+  const [licenseError, setLicenseError] = useState('');
   const [studioSettings, setStudioSettings] = useState(loadLocalSettings);
   const [visits, setVisits] = useState(loadLocalVisits);
   const [reportData, setReportData] = useState(createEmptyReport);
@@ -78,24 +106,51 @@ export default function App() {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
 
-  const syncFromDrive = async () => {
+  const handleLogout = () => {
+    localStorage.removeItem('mariapp_google_token');
+    localStorage.removeItem('mariapp_google_token_exp');
+    localStorage.removeItem('mariapp_google_consented');
+    window.location.reload();
+  };
+
+  const verifyAndSync = async () => {
+    setCheckingLicense(true);
+    setLicenseError('');
     try {
-      const savedSettings = await loadJsonFile('studio_settings.json');
-      if (savedSettings) {
-        const merged = { ...DEFAULT_STUDIO_SETTINGS, ...savedSettings };
+      const lic = await fetchMyLicense();
+      setLicense(lic);
+      if (!lic.allowed) return;
+
+      const isOwner = lic.role === 'owner';
+      const baseDefaults = isOwner
+        ? DEFAULT_STUDIO_SETTINGS
+        : createBlankDoctorSettings(lic.email, lic.fullName);
+
+      try {
+        const savedSettings = await loadJsonFile('studio_settings.json');
+        const merged = savedSettings ? { ...baseDefaults, ...savedSettings } : baseDefaults;
         setStudioSettings(merged);
         localStorage.setItem('mariapp_studio_settings', JSON.stringify(merged));
         if (merged.geminiApiKey) {
           localStorage.setItem('mariapp_gemini_api_key', merged.geminiApiKey);
         }
+      } catch {
+        setStudioSettings(baseDefaults);
       }
-      const savedAgenda = await loadJsonFile('agenda_condivisa.json');
-      if (Array.isArray(savedAgenda?.visits)) {
-        setVisits(savedAgenda.visits);
-        localStorage.setItem('mariapp_agenda_visits', JSON.stringify(savedAgenda.visits));
+
+      try {
+        const savedAgenda = await loadJsonFile('agenda_condivisa.json');
+        if (Array.isArray(savedAgenda?.visits)) {
+          setVisits(savedAgenda.visits);
+          localStorage.setItem('mariapp_agenda_visits', JSON.stringify(savedAgenda.visits));
+        }
+      } catch {
+        // Prima connessione
       }
-    } catch {
-      // Prima connessione o token scaduto
+    } catch (err) {
+      setLicenseError(err.message);
+    } finally {
+      setCheckingLicense(false);
     }
   };
 
@@ -110,7 +165,7 @@ export default function App() {
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
 
     if (isDriveConnected()) {
-      syncFromDrive();
+      verifyAndSync();
     }
 
     return () => {
@@ -130,15 +185,12 @@ export default function App() {
   const handleConnectDrive = () => {
     const clientId = getStoredClientId();
     if (!clientId) {
-      setActiveTab('settings');
-      setMobileMode('app');
-      setStatusMsg('Inserisci prima il Google Client ID nelle Impostazioni Studio.');
+      setLicenseError('Google Client ID non configurato su Vercel (VITE_GOOGLE_CLIENT_ID).');
       return;
     }
     const ok = initGoogleAuth(clientId, async () => {
       setDriveConnected(true);
-      setStatusMsg('Google Drive connesso e sincronizzato.');
-      await syncFromDrive();
+      await verifyAndSync();
     });
     if (ok) requestDriveToken();
   };
@@ -159,6 +211,91 @@ export default function App() {
     setActiveTab('report');
   };
 
+  // 1. Schermata di accesso iniziale (prima del login Google)
+  if (!driveConnected) {
+    return (
+      <div className="mobile-chooser">
+        <GmbLogoSvg width={104} />
+        <div className="card" style={{ maxWidth: 420, width: '100%', textAlign: 'center', marginTop: 8 }}>
+          <h1 style={{ fontSize: '1.35rem', marginBottom: 6 }}>MariApp</h1>
+          <p className="muted" style={{ marginBottom: 18 }}>
+            Accedi con il tuo account Google autorizzato per aprire l’ambulatorio e collegare il tuo Google Drive personale.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleConnectDrive}
+            style={{ width: '100%', padding: '12px 16px', marginBottom: 10 }}
+          >
+            <LogIn size={16} /> Accedi con Google
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setShowInstallModal(true)}
+            style={{ width: '100%' }}
+          >
+            <QrCode size={15} /> Installa App / QR Code
+          </button>
+          {licenseError && (
+            <p style={{ marginTop: 12, fontSize: '0.84rem', color: 'var(--danger)' }}>{licenseError}</p>
+          )}
+        </div>
+        {showInstallModal && (
+          <InstallAppModal
+            deferredPrompt={deferredPrompt}
+            onInstallClick={handleInstallApp}
+            onClose={() => setShowInstallModal(false)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // 2. Verifica licenza in corso
+  if (checkingLicense) {
+    return (
+      <div className="mobile-chooser">
+        <GmbLogoSvg width={86} />
+        <p className="muted">Verifica licenza e connessione a Google Drive in corso...</p>
+      </div>
+    );
+  }
+
+  // 3. Schermata blocco se licenza non attiva / scaduta / errore
+  if (!license?.allowed) {
+    const reasonText =
+      license?.reason === 'expired'
+        ? `La tua licenza è scaduta il ${license.expiresAt}.`
+        : license?.reason === 'suspended'
+        ? 'Il tuo account è attualmente sospeso.'
+        : licenseError || 'Questo account Google non risulta ancora abilitato all’uso di MariApp.';
+
+    return (
+      <div className="mobile-chooser">
+        <div className="card" style={{ maxWidth: 440, width: '100%', textAlign: 'center' }}>
+          <Lock size={32} style={{ marginBottom: 10, color: 'var(--muted)' }} />
+          <h2 style={{ fontSize: '1.18rem', marginBottom: 6 }}>Accesso riservato su licenza</h2>
+          <p className="muted" style={{ marginBottom: 8 }}>{reasonText}</p>
+          {license?.email && (
+            <p style={{ fontSize: '0.84rem', fontWeight: 600, marginBottom: 16 }}>
+              Account rilevato: {license.email}
+            </p>
+          )}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-primary" onClick={verifyAndSync}>
+              Riprova verifica
+            </button>
+            <button type="button" className="btn" onClick={handleLogout}>
+              <LogOut size={15} /> Cambia account Google
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. Scelta modalità su smartphone
   if (isMobile && mobileMode === null) {
     return (
       <MobileModeChooser
@@ -180,6 +317,7 @@ export default function App() {
     );
   }
 
+  const isOwner = license.role === 'owner';
   const currentMeta = TAB_META[activeTab] || TAB_META.agenda;
   const todayLabel = new Date().toLocaleDateString('it-IT', {
     weekday: 'short',
@@ -199,7 +337,8 @@ export default function App() {
             <div>
               <div className="brand-title">MariApp</div>
               <div className="brand-sub">
-                {studioSettings.doctorName} · {studioSettings.specialty}
+                {studioSettings.doctorName || license.email}
+                {studioSettings.specialty ? ` · ${studioSettings.specialty}` : ''}
               </div>
             </div>
           </div>
@@ -233,6 +372,15 @@ export default function App() {
             >
               <Settings size={15} /> Impostazioni
             </button>
+            {isOwner && (
+              <button
+                type="button"
+                className={`nav-btn ${activeTab === 'licenses' ? 'active' : ''}`}
+                onClick={() => setActiveTab('licenses')}
+              >
+                <KeyRound size={15} /> Licenze
+              </button>
+            )}
           </nav>
 
           <div className="topbar-actions">
@@ -249,15 +397,12 @@ export default function App() {
                 <Camera size={15} /> Scanner
               </button>
             )}
-            {driveConnected ? (
-              <span className="badge ok">
-                <span className="live-dot" /> Drive attivo
-              </span>
-            ) : (
-              <button type="button" className="btn btn-primary" onClick={handleConnectDrive}>
-                <LogIn size={15} /> Accedi con Google
-              </button>
-            )}
+            <span className="badge ok">
+              <span className="live-dot" /> Drive attivo
+            </span>
+            <button type="button" className="btn" onClick={handleLogout} title="Esci" style={{ padding: '7px 9px' }}>
+              <LogOut size={15} />
+            </button>
           </div>
         </div>
       </header>
@@ -270,6 +415,14 @@ export default function App() {
           </div>
           <span className="page-meta-pill">{todayLabel}</span>
         </div>
+
+        {license.daysLeft !== null && license.daysLeft <= 15 && (
+          <div className="status-banner" style={{ borderLeftColor: '#d97706' }}>
+            <span>
+              Promemoria: la tua licenza scade tra <strong>{license.daysLeft} giorni</strong> ({license.expiresAt}).
+            </span>
+          </div>
+        )}
 
         {statusMsg && (
           <div className="status-banner">
@@ -316,12 +469,17 @@ export default function App() {
             onSaveSettings={setStudioSettings}
           />
         )}
+
+        {activeTab === 'licenses' && isOwner && (
+          <LicenseManagerView />
+        )}
       </main>
 
       <footer className="app-footer">
         <div className="app-footer-inner">
           <span>
-            {studioSettings.doctorName} · {studioSettings.orderCode}
+            {studioSettings.doctorName || license.email}
+            {studioSettings.orderCode ? ` · ${studioSettings.orderCode}` : ''}
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <ShieldCheck size={14} /> Zero server clinici · Archivio diretto su Google Drive
