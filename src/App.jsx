@@ -6,6 +6,7 @@ import MobileModeChooser from './components/scanner/MobileModeChooser.jsx';
 import PhoneScannerView from './components/scanner/PhoneScannerView.jsx';
 import StudioSettingsView from './components/settings/StudioSettingsView.jsx';
 import ReportEditor, { createEmptyReport } from './components/report/ReportEditor.jsx';
+import AgendaView from './components/agenda/AgendaView.jsx';
 import { DEFAULT_STUDIO_SETTINGS } from './config/studioDefaults.js';
 import {
   getStoredClientId,
@@ -24,12 +25,23 @@ function loadLocalSettings() {
   return DEFAULT_STUDIO_SETTINGS;
 }
 
+function loadLocalVisits() {
+  try {
+    const raw = localStorage.getItem('mariapp_agenda_visits');
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState('report');
+  const [activeTab, setActiveTab] = useState('agenda');
   const [mobileMode, setMobileMode] = useState(null);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [driveConnected, setDriveConnected] = useState(false);
   const [studioSettings, setStudioSettings] = useState(loadLocalSettings);
+  const [visits, setVisits] = useState(loadLocalVisits);
   const [reportData, setReportData] = useState(createEmptyReport);
   const [statusMsg, setStatusMsg] = useState('');
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -71,20 +83,41 @@ export default function App() {
       setDriveConnected(true);
       setStatusMsg('Google Drive connesso.');
       try {
-        const saved = await loadJsonFile('studio_settings.json');
-        if (saved) {
-          const merged = { ...DEFAULT_STUDIO_SETTINGS, ...saved };
+        const savedSettings = await loadJsonFile('studio_settings.json');
+        if (savedSettings) {
+          const merged = { ...DEFAULT_STUDIO_SETTINGS, ...savedSettings };
           setStudioSettings(merged);
           localStorage.setItem('mariapp_studio_settings', JSON.stringify(merged));
           if (merged.geminiApiKey) {
             localStorage.setItem('mariapp_gemini_api_key', merged.geminiApiKey);
           }
         }
+        const savedAgenda = await loadJsonFile('agenda_condivisa.json');
+        if (Array.isArray(savedAgenda?.visits)) {
+          setVisits(savedAgenda.visits);
+          localStorage.setItem('mariapp_agenda_visits', JSON.stringify(savedAgenda.visits));
+        }
       } catch {
-        // Prima connessione: file non ancora creato
+        // Prima connessione: file non ancora creati
       }
     });
     if (ok) requestDriveToken();
+  };
+
+  const handleOpenVisitInReport = (visit) => {
+    const fresh = createEmptyReport();
+    fresh.patient = {
+      ...fresh.patient,
+      lastName: visit.lastName || '',
+      firstName: visit.firstName || '',
+      sex: visit.sex === 'F' ? 'F' : 'M',
+      birthDate: visit.birthDate || '',
+      phone: visit.phone || '',
+      visitDate: visit.date || fresh.patient.visitDate,
+      locationName: visit.locationName || '',
+    };
+    setReportData(fresh);
+    setActiveTab('report');
   };
 
   if (isMobile && mobileMode === null) {
@@ -182,12 +215,14 @@ export default function App() {
         )}
 
         {activeTab === 'agenda' && (
-          <div className="card">
-            <h2>Agenda &amp; Ambulatori</h2>
-            <p className="muted">
-              Sedi configurate: {(studioSettings.locations || []).map((l) => l.name).join(' · ')}.
-            </p>
-          </div>
+          <AgendaView
+            visits={visits}
+            locations={studioSettings.locations || []}
+            driveConnected={driveConnected}
+            apiKey={studioSettings.geminiApiKey}
+            onChangeVisits={setVisits}
+            onOpenReport={handleOpenVisitInReport}
+          />
         )}
 
         {activeTab === 'report' && (
@@ -203,7 +238,7 @@ export default function App() {
         {activeTab === 'archive' && (
           <div className="card">
             <h2>Archivio Pazienti</h2>
-            <p className="muted">Storico PDF salvati sul tuo Google Drive.</p>
+            <p className="muted">Storico PDF salvati sul tuo Google Drive (in arrivo nel Blocco 9).</p>
           </div>
         )}
 
