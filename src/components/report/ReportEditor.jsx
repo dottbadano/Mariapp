@@ -1,5 +1,6 @@
 import React from 'react';
 import { User, FileText } from 'lucide-react';
+import ClinicalTextImporter from '../scanner/ClinicalTextImporter.jsx';
 import PsaTrackerTool, { getLatestPsa } from '../tools/PsaTrackerTool.jsx';
 import PsaDensityTool from '../tools/PsaDensityTool.jsx';
 import DrugTableEditor from './DrugTableEditor.jsx';
@@ -48,11 +49,39 @@ export default function ReportEditor({
     onChange({ ...report, [field]: value });
   };
 
+  const handleImportSummary = (summary) => {
+    const next = { ...report };
+    if (summary.storiaClinica?.length) {
+      const added = summary.storiaClinica.join('; ');
+      next.anamnesiRemota = next.anamnesiRemota ? `${next.anamnesiRemota}\n${added}` : added;
+    }
+    if (summary.farmaci?.length) {
+      next.drugs = [...(next.drugs || []), ...summary.farmaci];
+    }
+    if (summary.psa?.length) {
+      next.psaRows = [...(next.psaRows || []), ...summary.psa];
+    }
+    if (summary.prostata && (summary.prostata.ll || summary.prostata.directVolume)) {
+      next.prostate = { ...next.prostate, ...summary.prostata };
+    }
+    if (summary.esamiChiave?.length) {
+      const added = summary.esamiChiave.join('\n');
+      next.esamiStrumentali = next.esamiStrumentali ? `${next.esamiStrumentali}\n${added}` : added;
+    }
+    onChange(next);
+  };
+
   const isMale = report.patient.sex === 'M';
   const latestPsa = getLatestPsa(report.psaRows);
 
   return (
     <div>
+      <ClinicalTextImporter
+        driveConnected={driveConnected}
+        apiKey={studioSettings?.geminiApiKey}
+        onImportSummary={handleImportSummary}
+      />
+
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
