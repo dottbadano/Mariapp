@@ -1,48 +1,20 @@
 import React, { useRef, useState } from 'react';
-import { Camera, Send, Trash2, ArrowLeft, Shield, LogIn } from 'lucide-react';
-import { sendScansToDesktop } from '../../engine/scanInbox.js';
-
-function processScanImage(file, privacyTopPercent = 0) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const maxDim = 1600;
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const w = Math.round(img.width * scale);
-      const h = Math.round(img.height * scale);
-
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      ctx.filter = 'contrast(1.15) brightness(1.03)';
-      ctx.drawImage(img, 0, 0, w, h);
-      ctx.filter = 'none';
-
-      if (privacyTopPercent > 0) {
-        const maskH = Math.round((h * privacyTopPercent) / 100);
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(0, 0, w, maskH);
-      }
-
-      URL.revokeObjectURL(url);
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) return reject(new Error('Errore compressione immagine'));
-          resolve({ blob, previewUrl: URL.createObjectURL(blob) });
-        },
-        'image/jpeg',
-        0.82
-      );
-    };
-    img.onerror = (err) => {
-      URL.revokeObjectURL(url);
-      reject(err);
-    };
-    img.src = url;
-  });
-}
+import {
+  Camera,
+  Send,
+  Trash2,
+  ArrowLeft,
+  Shield,
+  LogIn,
+  RotateCw,
+  Download,
+  FileText,
+} from 'lucide-react';
+import {
+  processDocumentPage,
+  buildScannedPdfBlob,
+} from '../../engine/scanPdfBuilder.js';
+import { sendScanPdfToDesktop } from '../../engine/scanInbox.js';
 
 export default function PhoneScannerView({
   driveConnected,
@@ -50,54 +22,88 @@ export default function PhoneScannerView({
   onSwitchToApp,
 }) {
   const inputRef = useRef(null);
+  const [filterMode, setFilterMode] = useState('bw'); // 'bw' | 'color' | 'original'
+  const [rotation, setRotation] = useState(0);
   const [privacyPercent, setPrivacyPercent] = useState(0);
   const [pendingFile, setPendingFile] = useState(null);
-  const [pendingPreview, setPendingPreview] = useState('');
+  const [pendingProcessed, setPendingProcessed] = useState(null);
   const [pages, setPages] = useState([]);
   const [sending, setSending] = useState(false);
   const [msg, setMsg] = useState('');
+
+  const reprocess = async (file, nextFilter, nextRot, nextPrivacy) => {
+    const out = await processDocumentPage(file, {
+      filterMode: nextFilter,
+      rotation: nextRot,
+      privacyTopPercent: nextPrivacy,
+    });
+    setPendingProcessed(out);
+  };
 
   const handleCapture = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setMsg('');
     setPendingFile(file);
-    const { previewUrl } = await processScanImage(file, privacyPercent);
-    setPendingPreview(previewUrl);
+    setRotation(0);
+    setPrivacyPercent(0);
+    await reprocess(file, filterMode, 0, 0);
     e.target.value = '';
+  };
+
+  const handleFilterChange = async (mode) => {
+    setFilterMode(mode);
+    if (pendingFile) await reprocess(pendingFile, mode, rotation, privacyPercent);
+  };
+
+  const handleRotate = async () => {
+    const nextRot = (rotation + 90) % 360;
+    setRotation(nextRot);
+    if (pendingFile) await reprocess(pendingFile, filterMode, nextRot, privacyPercent);
   };
 
   const handlePrivacyChange = async (val) => {
     setPrivacyPercent(val);
-    if (pendingFile) {
-      const { previewUrl } = await processScanImage(pendingFile, val);
-      setPendingPreview(previewUrl);
-    }
+    if (pendingFile) await reprocess(pendingFile, filterMode, rotation, val);
   };
 
-  const confirmPendingPage = async () => {
-    if (!pendingFile) return;
-    const processed = await processScanImage(pendingFile, privacyPercent);
-    setPages((prev) => [...prev, { id: Date.now(), ...processed }]);
+  const confirmPendingPage = () => {
+    if (!pendingProcessed) return;
+    setPages((prev) => [...prev, { id: Date.now(), ...pendingProcessed }]);
     setPendingFile(null);
-    setPendingPreview('');
+    setPendingProcessed(null);
+    setRotation(0);
     setPrivacyPercent(0);
   };
 
-  const handleSendAll = async () => {
+  const handleDownloadPdf = () => {
+    if (!pages.length) return;
+    const blob = buildScannedPdfBlob(pages);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `Scansione_Referto_${stamp}.pdf`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setMsg(`PDF A4 (${pages.length} pagine) scaricato sul telefono.`);
+  };
+
+  const handleSendPdfToDesktop = async () => {
     if (!driveConnected) {
-      setMsg('Connetti prima Google Drive per inviare gli scatti al Desktop.');
+      setMsg('Connetti prima Google Drive per inviare il PDF al Desktop.');
       return;
     }
     if (!pages.length) return;
     setSending(true);
     setMsg('');
     try {
-      const count = await sendScansToDesktop(pages.map((p) => p.blob));
+      const pdfBlob = buildScannedPdfBlob(pages);
+      const fileName = await sendScanPdfToDesktop(pdfBlob);
       setPages([]);
-      setMsg(`Inviate ${count} pagine al Desktop. Compariranno sul PC entro pochi secondi.`);
+      setMsg(`PDF inviato al Desktop (${fileName}). Comparirà sul PC entro pochi secondi.`);
     } catch (err) {
-      setMsg(`Errore invio: ${err.message}`);
+      setMsg(`Errore invio PDF: ${err.message}`);
     } finally {
       setSending(false);
     }
@@ -108,9 +114,14 @@ export default function PhoneScannerView({
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Camera size={20} /> Scanner per Desktop
+            <FileText size={20} /> Scanner PDF Documenti
           </h2>
-          <button type="button" className="btn" onClick={onSwitchToApp} style={{ padding: '6px 10px', fontSize: '0.82rem' }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={onSwitchToApp}
+            style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+          >
             <ArrowLeft size={14} /> App
           </button>
         </div>
@@ -118,7 +129,7 @@ export default function PhoneScannerView({
         {!driveConnected && (
           <div style={{ marginBottom: 14 }}>
             <p className="muted" style={{ marginBottom: 8 }}>
-              Accedi con Google per collegare il telefono al tuo PC.
+              Accedi con Google per inviare il PDF scansionato direttamente al tuo PC.
             </p>
             <button type="button" className="btn btn-primary" onClick={onConnectDrive} style={{ width: '100%' }}>
               <LogIn size={16} /> Accedi con Google
@@ -135,24 +146,67 @@ export default function PhoneScannerView({
           style={{ display: 'none' }}
         />
 
-        {!pendingFile ? (
+        {!pendingProcessed ? (
           <button
             type="button"
             className="btn btn-primary"
             onClick={() => inputRef.current?.click()}
             style={{ width: '100%', padding: '16px', fontSize: '1rem', marginBottom: 14 }}
           >
-            <Camera size={20} /> Scatta pagina {pages.length + 1}
+            <Camera size={20} /> Scansiona pagina {pages.length + 1}
           </button>
         ) : (
           <div style={{ marginBottom: 14 }}>
             <img
-              src={pendingPreview}
-              alt="Anteprima pagina"
-              style={{ width: '100%', borderRadius: 8, border: '1px solid var(--border)', marginBottom: 10 }}
+              src={pendingProcessed.dataUrl}
+              alt="Anteprima scansione"
+              style={{
+                width: '100%',
+                borderRadius: 8,
+                border: '1px solid var(--border)',
+                marginBottom: 10,
+                background: '#ffffff',
+              }}
             />
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.85rem', fontWeight: 600, marginBottom: 6 }}>
-              <Shield size={15} /> Fascia privacy in alto (oscura anagrafica): {privacyPercent}%
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+              <button
+                type="button"
+                className={`btn ${filterMode === 'bw' ? 'btn-primary' : ''}`}
+                onClick={() => handleFilterChange('bw')}
+                style={{ flex: 1, padding: '7px 8px', fontSize: '0.8rem' }}
+              >
+                Documento B/N
+              </button>
+              <button
+                type="button"
+                className={`btn ${filterMode === 'color' ? 'btn-primary' : ''}`}
+                onClick={() => handleFilterChange('color')}
+                style={{ flex: 1, padding: '7px 8px', fontSize: '0.8rem' }}
+              >
+                Colore nitido
+              </button>
+              <button
+                type="button"
+                className={`btn ${filterMode === 'original' ? 'btn-primary' : ''}`}
+                onClick={() => handleFilterChange('original')}
+                style={{ flex: 1, padding: '7px 8px', fontSize: '0.8rem' }}
+              >
+                Originale
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={handleRotate}
+                title="Ruota 90°"
+                style={{ padding: '7px 10px' }}
+              >
+                <RotateCw size={15} />
+              </button>
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.84rem', fontWeight: 600, marginBottom: 6 }}>
+              <Shield size={15} /> Fascia privacy in alto: {privacyPercent}%
             </label>
             <input
               type="range"
@@ -163,16 +217,17 @@ export default function PhoneScannerView({
               onChange={(e) => handlePrivacyChange(Number(e.target.value))}
               style={{ width: '100%', marginBottom: 12 }}
             />
+
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" className="btn btn-primary" onClick={confirmPendingPage} style={{ flex: 1 }}>
-                Conferma pagina
+                Aggiungi al PDF
               </button>
               <button
                 type="button"
                 className="btn"
                 onClick={() => {
                   setPendingFile(null);
-                  setPendingPreview('');
+                  setPendingProcessed(null);
                 }}
               >
                 Scarta
@@ -184,16 +239,37 @@ export default function PhoneScannerView({
         {pages.length > 0 && (
           <div style={{ marginTop: 12 }}>
             <div style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: 8 }}>
-              Pagine pronte ({pages.length}):
+              Pagine nel PDF ({pages.length}):
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
               {pages.map((p, idx) => (
                 <div key={p.id} style={{ position: 'relative', width: 76 }}>
                   <img
-                    src={p.previewUrl}
+                    src={p.dataUrl}
                     alt={`Pagina ${idx + 1}`}
-                    style={{ width: 76, height: 96, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border)' }}
+                    style={{
+                      width: 76,
+                      height: 102,
+                      objectFit: 'cover',
+                      borderRadius: 6,
+                      border: '1px solid var(--border)',
+                      background: '#ffffff',
+                    }}
                   />
+                  <span
+                    style={{
+                      position: 'absolute',
+                      bottom: 4,
+                      left: 4,
+                      background: 'rgba(17,24,39,0.8)',
+                      color: '#fff',
+                      fontSize: '0.7rem',
+                      padding: '1px 5px',
+                      borderRadius: 4,
+                    }}
+                  >
+                    {idx + 1}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setPages((prev) => prev.filter((x) => x.id !== p.id))}
@@ -215,15 +291,27 @@ export default function PhoneScannerView({
               ))}
             </div>
 
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleSendAll}
-              disabled={sending}
-              style={{ width: '100%', padding: '14px' }}
-            >
-              <Send size={17} /> {sending ? 'Invio in corso...' : `Invia ${pages.length} pagine al Desktop`}
-            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleSendPdfToDesktop}
+                disabled={sending}
+                style={{ width: '100%', padding: '14px' }}
+              >
+                <Send size={17} />{' '}
+                {sending ? 'Creazione e invio PDF...' : `Crea PDF (${pages.length} pag.) e Invia al Desktop`}
+              </button>
+
+              <button
+                type="button"
+                className="btn"
+                onClick={handleDownloadPdf}
+                style={{ width: '100%', padding: '11px' }}
+              >
+                <Download size={16} /> Scarica PDF sul telefono
+              </button>
+            </div>
           </div>
         )}
 
