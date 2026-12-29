@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Calendar, FileText, FolderOpen, Settings, Camera, Cloud, LogIn } from 'lucide-react';
 import GmbLogoSvg from './components/GmbLogoSvg.jsx';
 import MobileModeChooser from './components/scanner/MobileModeChooser.jsx';
+import PhoneScannerView from './components/scanner/PhoneScannerView.jsx';
 import StudioSettingsView from './components/settings/StudioSettingsView.jsx';
 import ReportEditor, { createEmptyReport } from './components/report/ReportEditor.jsx';
 import { DEFAULT_STUDIO_SETTINGS } from './config/studioDefaults.js';
@@ -41,6 +42,7 @@ export default function App() {
     const clientId = getStoredClientId();
     if (!clientId) {
       setActiveTab('settings');
+      setMobileMode('app');
       setStatusMsg('Inserisci prima il Google Client ID nelle Impostazioni Studio.');
       return;
     }
@@ -75,17 +77,11 @@ export default function App() {
 
   if (mobileMode === 'scanner') {
     return (
-      <div className="main-content">
-        <div className="card">
-          <h2>Modalità Scanner per Desktop</h2>
-          <p className="muted" style={{ marginBottom: 16 }}>
-            Modulo fotocamera in arrivo nel Blocco 7.
-          </p>
-          <button type="button" className="btn" onClick={() => setMobileMode('app')}>
-            Torna a MariApp completa
-          </button>
-        </div>
-      </div>
+      <PhoneScannerView
+        driveConnected={driveConnected}
+        onConnectDrive={handleConnectDrive}
+        onSwitchToApp={() => setMobileMode('app')}
+      />
     );
   }
 
