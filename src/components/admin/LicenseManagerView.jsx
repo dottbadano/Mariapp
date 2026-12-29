@@ -7,6 +7,7 @@ import {
   PlayCircle,
   Trash2,
   CalendarPlus,
+  Receipt,
 } from 'lucide-react';
 import {
   listAllLicenses,
@@ -50,6 +51,7 @@ export default function LicenseManagerView() {
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [expiresAt, setExpiresAt] = useState(() => addDaysIso('', 365));
+  const [proBilling, setProBilling] = useState(false);
   const [notes, setNotes] = useState('');
 
   const load = async () => {
@@ -80,10 +82,12 @@ export default function LicenseManagerView() {
         fullName: fullName.trim(),
         status: 'active',
         expiresAt: expiresAt || null,
+        proBilling,
         notes: notes.trim(),
       });
       setEmail('');
       setFullName('');
+      setProBilling(false);
       setNotes('');
       setMsg('Licenza medico salvata su Supabase. Ricorda di aggiungerlo anche in Test users su Google Cloud finché l’app è in beta.');
       await load();
@@ -100,6 +104,20 @@ export default function LicenseManagerView() {
       const nextDate = addDaysIso(lic.expires_at, days);
       await updateDoctorLicense({ id: lic.id, status: 'active', expiresAt: nextDate });
       setMsg(`Licenza di ${lic.email} rinnovata fino al ${formatDateIt(nextDate)}.`);
+      await load();
+    } catch (err) {
+      setMsg(err.message);
+    }
+  };
+
+  const handleToggleProBilling = async (lic) => {
+    setMsg('');
+    try {
+      const nextVal = !Boolean(lic.pro_billing);
+      await updateDoctorLicense({ id: lic.id, proBilling: nextVal });
+      setMsg(
+        `Modulo Pro Contabilità ${nextVal ? 'ATTIVATO' : 'DISATTIVATO'} per ${lic.email}.`
+      );
       await load();
     } catch (err) {
       setMsg(err.message);
@@ -168,6 +186,30 @@ export default function LicenseManagerView() {
             onChange={(e) => setNotes(e.target.value)}
             style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)' }}
           />
+
+          <label
+            style={{
+              gridColumn: '1 / -1',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: '0.86rem',
+              fontWeight: 600,
+              padding: '8px 12px',
+              borderRadius: 8,
+              background: proBilling ? '#eff6ff' : '#f8fafc',
+              border: proBilling ? '1px solid #93c5fd' : '1px solid var(--border)',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={proBilling}
+              onChange={(e) => setProBilling(e.target.checked)}
+            />
+            <Receipt size={15} /> Abilita modulo Pro Contabilità / Ricevute (add-on a pagamento)
+          </label>
+
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', gridColumn: '1 / -1', alignItems: 'center' }}>
             <span className="muted" style={{ fontSize: '0.8rem' }}>Scadenza rapida:</span>
             <button type="button" className="btn" onClick={() => setExpiresAt(addDaysIso('', 30))} style={{ padding: '5px 10px', fontSize: '0.78rem' }}>
@@ -204,6 +246,7 @@ export default function LicenseManagerView() {
           {licenses.map((lic) => {
             const badge = getLicenseBadge(lic);
             const isOwnerRow = lic.role === 'owner';
+            const hasPro = isOwnerRow || Boolean(lic.pro_billing);
             return (
               <div
                 key={lic.id}
@@ -233,6 +276,18 @@ export default function LicenseManagerView() {
                     >
                       {badge.label}
                     </span>
+                    <span
+                      style={{
+                        padding: '2px 9px',
+                        borderRadius: 999,
+                        fontSize: '0.74rem',
+                        fontWeight: 600,
+                        background: hasPro ? '#ede9fe' : '#f1f5f9',
+                        color: hasPro ? '#6d28d9' : '#64748b',
+                      }}
+                    >
+                      {hasPro ? 'PRO Contabilità' : 'Piano Base'}
+                    </span>
                   </div>
                   <div className="muted" style={{ fontSize: '0.82rem', marginTop: 2 }}>
                     {lic.email} · Scadenza: <strong>{formatDateIt(lic.expires_at)}</strong>
@@ -242,6 +297,15 @@ export default function LicenseManagerView() {
 
                 {!isOwnerRow && (
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`btn ${hasPro ? 'btn-primary' : ''}`}
+                      onClick={() => handleToggleProBilling(lic)}
+                      title={hasPro ? 'Disattiva modulo Pro Contabilità' : 'Sblocca modulo Pro Contabilità'}
+                      style={{ padding: '6px 9px', fontSize: '0.78rem' }}
+                    >
+                      <Receipt size={14} /> {hasPro ? 'Pro Attivo' : 'Sblocca Pro'}
+                    </button>
                     <button
                       type="button"
                       className="btn"
