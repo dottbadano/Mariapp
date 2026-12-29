@@ -19,34 +19,43 @@ function calcAge(birthIso, visitIso) {
   return age >= 0 ? age : null;
 }
 
-function drawGmbVectorLogo(doc, x, y, scale = 0.11) {
+function hexToRgb(hex = '#111827') {
+  const clean = String(hex).replace('#', '');
+  if (clean.length !== 6) return [17, 24, 39];
+  return [
+    parseInt(clean.slice(0, 2), 16) || 17,
+    parseInt(clean.slice(2, 4), 16) || 24,
+    parseInt(clean.slice(4, 6), 16) || 39,
+  ];
+}
+
+function getImgFormat(dataUrl = '') {
+  return dataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+}
+
+function drawGmbVectorLogo(doc, x, y, scale = 0.11, rgb = [0, 0, 0]) {
   const px = (vx) => x + vx * scale;
   const py = (vy) => y + vy * scale;
 
-  doc.setDrawColor(0, 0, 0);
+  doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
   doc.setLineWidth(1.25);
   doc.setLineCap('square');
   doc.setLineJoin('miter');
 
-  // G stilizzata (arco sinistro + rientro)
   doc.line(px(74), py(58), px(46), py(58));
   doc.line(px(46), py(58), px(46), py(124));
   doc.line(px(46), py(124), px(74), py(124));
   doc.line(px(74), py(124), px(74), py(92));
 
-  // Barra centrale continua G -> B
   doc.line(px(52), py(92), px(188), py(92));
 
-  // Elemento M/Sigma superiore
   doc.line(px(104), py(92), px(132), py(64));
   doc.line(px(132), py(64), px(104), py(36));
   doc.line(px(104), py(36), px(160), py(36));
 
-  // Elemento inferiore
   doc.line(px(156), py(92), px(156), py(146));
   doc.line(px(156), py(146), px(104), py(146));
 
-  // B geometrica a destra
   doc.line(px(188), py(60), px(188), py(124));
   doc.line(px(188), py(60), px(222), py(60));
   doc.line(px(222), py(60), px(222), py(92));
@@ -103,43 +112,120 @@ export function buildReportPdfBlob(report, studioSettings) {
   const marginX = 16;
   const contentW = pageW - marginX * 2;
   const printMode = studioSettings.printMode || 'digital_header';
+  const fontName = studioSettings.fontFamily === 'times' ? 'times' : 'helvetica';
+  const accentRgb = hexToRgb(studioSettings.accentColor || '#111827');
+  const bottomMargin =
+    printMode === 'preprinted' || printMode === 'custom_background'
+      ? Number(studioSettings.preprintedMarginsMm?.bottom || 22)
+      : 22;
 
+  const drawBackgroundIfNeeded = () => {
+    if (printMode === 'custom_background' && studioSettings.backgroundDataUrl) {
+      try {
+        doc.addImage(
+          studioSettings.backgroundDataUrl,
+          getImgFormat(studioSettings.backgroundDataUrl),
+          0,
+          0,
+          pageW,
+          pageH,
+          undefined,
+          'FAST'
+        );
+      } catch {
+        // ignora se immagine non valida
+      }
+    }
+  };
+
+  drawBackgroundIfNeeded();
   let y = 16;
 
   // 1. Intestazione
-  if (printMode === 'preprinted') {
+  if (printMode === 'preprinted' || printMode === 'custom_background') {
     y = Number(studioSettings.preprintedMarginsMm?.top || 38);
   } else {
-    doc.setTextColor(0, 0, 0);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12);
-    doc.text(studioSettings.doctorName || 'Dott. Gian Maria Badano', marginX, y);
+    const layout = studioSettings.headerLayout || 'left_logo_right';
+    const hasCustomLogo = Boolean(studioSettings.customLogoDataUrl);
+    const hasGmbLogo = !hasCustomLogo && studioSettings.useGmbLogo !== false;
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.text(
-      `${studioSettings.specialty || 'Specialista Urologo'} — ${studioSettings.affiliation || 'AOM LIGURIA'}`,
-      marginX,
-      y + 5
-    );
-    doc.text(
-      `Tel: ${studioSettings.phone || ''} · Email: ${studioSettings.email || ''}`,
-      marginX,
-      y + 9.5
-    );
+    const specLine = [studioSettings.specialty, studioSettings.affiliation].filter(Boolean).join(' — ');
+    const contactLine = [
+      studioSettings.phone ? `Tel: ${studioSettings.phone}` : '',
+      studioSettings.email ? `Email: ${studioSettings.email}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    let locLine = '';
     if (report.patient.locationName) {
       const locObj = (studioSettings.locations || []).find((l) => l.name === report.patient.locationName);
-      const locLine = locObj?.address ? `${locObj.name} — ${locObj.address}` : report.patient.locationName;
-      doc.text(`Sede: ${locLine}`, marginX, y + 14);
+      locLine = locObj?.address ? `Sede: ${locObj.name} — ${locObj.address}` : `Sede: ${report.patient.locationName}`;
     }
 
-    if (printMode === 'digital_header' && studioSettings.useGmbLogo !== false) {
-      drawGmbVectorLogo(doc, pageW - marginX - 28, y - 5, 0.11);
+    const drawLogoAt = (lx, ly) => {
+      if (hasCustomLogo) {
+        try {
+          doc.addImage(
+            studioSettings.customLogoDataUrl,
+            getImgFormat(studioSettings.customLogoDataUrl),
+            lx,
+            ly,
+            26,
+            16,
+            undefined,
+            'FAST'
+          );
+        } catch {
+          // ignora
+        }
+      } else if (hasGmbLogo) {
+        drawGmbVectorLogo(doc, lx, ly - 1, 0.11, accentRgb);
+      }
+    };
+
+    if (layout === 'centered') {
+      if (hasCustomLogo || hasGmbLogo) {
+        drawLogoAt(pageW / 2 - 13, y - 4);
+        y += 16;
+      }
+      doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(12.5);
+      doc.text(studioSettings.doctorName || 'Dott. Gian Maria Badano', pageW / 2, y, { align: 'center' });
+
+      doc.setTextColor(25, 25, 25);
+      doc.setFont(fontName, 'normal');
+      doc.setFontSize(9);
+      if (specLine) doc.text(specLine, pageW / 2, y + 4.8, { align: 'center' });
+      if (contactLine) doc.text(contactLine, pageW / 2, y + 9.2, { align: 'center' });
+      if (locLine) doc.text(locLine, pageW / 2, y + 13.6, { align: 'center' });
+      y += locLine ? 17 : 13;
+    } else {
+      const logoOnLeft = layout === 'logo_left_text_right' && (hasCustomLogo || hasGmbLogo);
+      const textX = logoOnLeft ? marginX + 32 : marginX;
+      if (logoOnLeft) {
+        drawLogoAt(marginX, y - 4);
+      } else if (hasCustomLogo || hasGmbLogo) {
+        drawLogoAt(pageW - marginX - 28, y - 4);
+      }
+
+      doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(12);
+      doc.text(studioSettings.doctorName || 'Dott. Gian Maria Badano', textX, y);
+
+      doc.setTextColor(25, 25, 25);
+      doc.setFont(fontName, 'normal');
+      doc.setFontSize(9);
+      if (specLine) doc.text(specLine, textX, y + 5);
+      if (contactLine) doc.text(contactLine, textX, y + 9.5);
+      if (locLine) doc.text(locLine, textX, y + 14);
+      y += 18;
     }
 
-    y += 18;
-    doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.4);
+    doc.setDrawColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+    doc.setLineWidth(0.45);
     doc.line(marginX, y, pageW - marginX, y);
     y += 6;
   }
@@ -152,15 +238,16 @@ export function buildReportPdfBlob(report, studioSettings) {
     ? `${formatDateIt(report.patient.birthDate)}${age !== null ? ` (${age} anni)` : ''}`
     : '-';
 
+  doc.setTextColor(15, 23, 42);
   doc.setFillColor(245, 246, 248);
   doc.setDrawColor(200, 204, 210);
   doc.setLineWidth(0.25);
   doc.rect(marginX, y, contentW, 13, 'FD');
 
-  doc.setFont('helvetica', 'bold');
+  doc.setFont(fontName, 'bold');
   doc.setFontSize(9.5);
   doc.text(`PAZIENTE: ${fullName || '-'}`, marginX + 3, y + 5);
-  doc.setFont('helvetica', 'normal');
+  doc.setFont(fontName, 'normal');
   doc.setFontSize(8.5);
   doc.text(
     `Nato/a il: ${birthStr}   |   Tel: ${report.patient.phone || '-'}   |   Data visita: ${formatDateIt(report.patient.visitDate)}`,
@@ -170,21 +257,27 @@ export function buildReportPdfBlob(report, studioSettings) {
   y += 18;
 
   const ensureSpace = (needed = 14) => {
-    if (y + needed > pageH - 26) {
+    if (y + needed > pageH - bottomMargin - 4) {
       doc.addPage();
-      y = 18;
+      drawBackgroundIfNeeded();
+      y =
+        printMode === 'preprinted' || printMode === 'custom_background'
+          ? Number(studioSettings.preprintedMarginsMm?.top || 38)
+          : 18;
     }
   };
 
   const addSection = (title, bodyText) => {
     if (!bodyText || !bodyText.trim()) return;
     ensureSpace(14);
-    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+    doc.setFont(fontName, 'bold');
     doc.setFontSize(9);
     doc.text(title, marginX, y);
     y += 4.2;
 
-    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(15, 23, 42);
+    doc.setFont(fontName, 'normal');
     doc.setFontSize(9);
     const lines = doc.splitTextToSize(bodyText.trim(), contentW);
     for (const line of lines) {
@@ -200,14 +293,16 @@ export function buildReportPdfBlob(report, studioSettings) {
 
   // 4. Tabella farmaci
   ensureSpace(14);
-  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+  doc.setFont(fontName, 'bold');
   doc.setFontSize(9);
   doc.text('ANAMNESI FARMACOLOGICA', marginX, y);
   y += 4.5;
 
+  doc.setTextColor(15, 23, 42);
   const validDrugs = (report.drugs || []).filter((d) => d.name?.trim());
   if (validDrugs.length === 0) {
-    doc.setFont('helvetica', 'normal');
+    doc.setFont(fontName, 'normal');
     doc.setFontSize(9);
     doc.text('Nessuna terapia farmacologica domiciliare in atto.', marginX, y);
     y += 6;
@@ -217,13 +312,13 @@ export function buildReportPdfBlob(report, studioSettings) {
     const col1W = contentW * 0.55;
     doc.setFillColor(245, 246, 248);
     doc.rect(marginX, y - 3.2, contentW, 5.5, 'FD');
-    doc.setFont('helvetica', 'bold');
+    doc.setFont(fontName, 'bold');
     doc.setFontSize(8.2);
     doc.text('Farmaco e dosaggio', marginX + 2, y + 0.5);
     doc.text('Orario / Posologia', marginX + col1W + 2, y + 0.5);
     y += 5.5;
 
-    doc.setFont('helvetica', 'normal');
+    doc.setFont(fontName, 'normal');
     doc.setFontSize(8.5);
     for (const d of validDrugs) {
       ensureSpace(6);
@@ -257,17 +352,19 @@ export function buildReportPdfBlob(report, studioSettings) {
 
     ensureSpace(boxH + 4);
     doc.setFillColor(248, 249, 250);
-    doc.setDrawColor(60, 65, 75);
+    doc.setDrawColor(accentRgb[0], accentRgb[1], accentRgb[2]);
     doc.setLineWidth(0.35);
     doc.rect(marginX, y, contentW, boxH, 'FD');
 
     let by = y + 5.2;
-    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+    doc.setFont(fontName, 'bold');
     doc.setFontSize(9.2);
     doc.text('CONCLUSIONI E TERAPIA', marginX + 3, by);
     by += 4.5;
 
-    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(15, 23, 42);
+    doc.setFont(fontName, 'normal');
     doc.setFontSize(8.8);
     for (const lines of wrappedBlocks) {
       for (const line of lines) {
@@ -276,29 +373,62 @@ export function buildReportPdfBlob(report, studioSettings) {
       }
       by += 1.6;
     }
-    y += boxH + 4;
+    y += boxH + 6;
   }
 
-  // 6. Piè di pagina fisso
-  if (printMode !== 'preprinted') {
-    const footY = pageH - 20;
-    doc.setDrawColor(180, 184, 190);
+  // 6. Blocco Timbro Medico + Spazio Firma (subito sotto la fine della visita, allineato a destra)
+  ensureSpace(30);
+  const stampCenterX = pageW - marginX - 34;
+  y += 4;
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(9.5);
+  doc.text(studioSettings.doctorName || 'Dott. Gian Maria Badano', stampCenterX, y, { align: 'center' });
+  y += 4.3;
+
+  doc.setFont(fontName, 'normal');
+  doc.setFontSize(8.8);
+  const orderText = studioSettings.orderCode || 'OMGE 15136';
+  doc.text(orderText, stampCenterX, y, { align: 'center' });
+  y += 3;
+
+  if (studioSettings.signatureDataUrl) {
+    try {
+      doc.addImage(
+        studioSettings.signatureDataUrl,
+        getImgFormat(studioSettings.signatureDataUrl),
+        stampCenterX - 20,
+        y,
+        40,
+        14,
+        undefined,
+        'FAST'
+      );
+      y += 16;
+    } catch {
+      y += 14;
+    }
+  } else {
+    // Spazio pulito per firma manoscritta sotto il timbro
+    y += 13;
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.25);
+    doc.line(stampCenterX - 26, y, stampCenterX + 26, y);
+  }
+
+  // 7. Piè di pagina fisso (solo nota di conservazione, senza duplicare nome/ordine)
+  if (printMode === 'digital_header' && studioSettings.footerNote?.trim()) {
+    const footY = pageH - 16;
+    doc.setDrawColor(200, 204, 210);
     doc.setLineWidth(0.25);
     doc.line(marginX, footY, pageW - marginX, footY);
 
-    doc.setFont('helvetica', 'italic');
+    doc.setTextColor(90, 96, 106);
+    doc.setFont(fontName, 'italic');
     doc.setFontSize(7.5);
-    const noteLines = doc.splitTextToSize(studioSettings.footerNote || '', contentW * 0.68);
+    const noteLines = doc.splitTextToSize(studioSettings.footerNote.trim(), contentW);
     doc.text(noteLines, marginX, footY + 4);
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.text(
-      `${studioSettings.doctorName || 'Dott. Gian Maria Badano'} — ${studioSettings.orderCode || 'OMGE 15162'}`,
-      pageW - marginX,
-      footY + 6,
-      { align: 'right' }
-    );
   }
 
   return doc.output('blob');
