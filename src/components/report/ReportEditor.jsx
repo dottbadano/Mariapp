@@ -3,6 +3,7 @@ import { User, FileText } from 'lucide-react';
 import PsaTrackerTool, { getLatestPsa } from '../tools/PsaTrackerTool.jsx';
 import PsaDensityTool from '../tools/PsaDensityTool.jsx';
 import DrugTableEditor from './DrugTableEditor.jsx';
+import ReportActionBar from './ReportActionBar.jsx';
 
 export function createEmptyReport() {
   const today = new Date().toISOString().slice(0, 10);
@@ -32,7 +33,13 @@ export function createEmptyReport() {
   };
 }
 
-export default function ReportEditor({ report, locations = [], onChange }) {
+export default function ReportEditor({
+  report,
+  locations = [],
+  studioSettings,
+  driveConnected = false,
+  onChange,
+}) {
   const updatePatient = (field, value) => {
     onChange({ ...report, patient: { ...report.patient, [field]: value } });
   };
@@ -231,6 +238,13 @@ export default function ReportEditor({ report, locations = [], onChange }) {
           />
         </div>
       </div>
+
+      <ReportActionBar
+        report={report}
+        studioSettings={studioSettings}
+        driveConnected={driveConnected}
+        onApplyRefined={(refined) => onChange({ ...report, ...refined })}
+      />
     </div>
   );
 }
