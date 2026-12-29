@@ -2,10 +2,26 @@ const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const MODEL_TIMEOUT_MS = 9000;
 const MAX_ATTEMPTS = 3;
 
+const EXCLUDED_KEYWORDS = [
+  'embedding',
+  'aqa',
+  'imagen',
+  'veo',
+  'tts',
+  'audio',
+  'image',
+  'video',
+  'live',
+  'transcribe',
+  'robotics',
+  'computer-use',
+  'gemma',
+];
+
 function scoreModel(name) {
   const n = name.toLowerCase();
   if (!n.includes('gemini')) return -1;
-  if (n.includes('embedding') || n.includes('aqa') || n.includes('imagen') || n.includes('veo')) return -1;
+  if (EXCLUDED_KEYWORDS.some((kw) => n.includes(kw))) return -1;
 
   let score = 0;
   if (n.includes('flash-lite')) score += 400;
@@ -113,8 +129,8 @@ export default async function handler(req, res) {
           return res.status(200).json({ ok: true, model: modelId, text });
         }
 
-        const retryable = [404, 429, 500, 503].includes(upstream.status);
         const errBody = await upstream.text().catch(() => '');
+        const retryable = [400, 404, 429, 500, 503].includes(upstream.status);
         lastError = `${modelId} -> HTTP ${upstream.status}: ${errBody.slice(0, 180)}`;
         if (!retryable) {
           return res.status(upstream.status).json({ error: lastError });
