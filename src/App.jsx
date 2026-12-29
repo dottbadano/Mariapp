@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Calendar, FileText, FolderOpen, Settings, Camera, Cloud, LogIn } from 'lucide-react';
 import GmbLogoSvg from './components/GmbLogoSvg.jsx';
 import MobileModeChooser from './components/scanner/MobileModeChooser.jsx';
+import StudioSettingsView from './components/settings/StudioSettingsView.jsx';
 import { DEFAULT_STUDIO_SETTINGS } from './config/studioDefaults.js';
 import {
   getStoredClientId,
@@ -10,12 +11,22 @@ import {
   loadJsonFile,
 } from './engine/googleDrive.js';
 
+function loadLocalSettings() {
+  try {
+    const raw = localStorage.getItem('mariapp_studio_settings');
+    if (raw) return { ...DEFAULT_STUDIO_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    // ignore
+  }
+  return DEFAULT_STUDIO_SETTINGS;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('agenda');
   const [mobileMode, setMobileMode] = useState(null);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [driveConnected, setDriveConnected] = useState(false);
-  const [studioSettings, setStudioSettings] = useState(DEFAULT_STUDIO_SETTINGS);
+  const [studioSettings, setStudioSettings] = useState(loadLocalSettings);
   const [statusMsg, setStatusMsg] = useState('');
 
   useEffect(() => {
@@ -36,7 +47,14 @@ export default function App() {
       setStatusMsg('Google Drive connesso.');
       try {
         const saved = await loadJsonFile('studio_settings.json');
-        if (saved) setStudioSettings({ ...DEFAULT_STUDIO_SETTINGS, ...saved });
+        if (saved) {
+          const merged = { ...DEFAULT_STUDIO_SETTINGS, ...saved };
+          setStudioSettings(merged);
+          localStorage.setItem('mariapp_studio_settings', JSON.stringify(merged));
+          if (merged.geminiApiKey) {
+            localStorage.setItem('mariapp_gemini_api_key', merged.geminiApiKey);
+          }
+        }
       } catch {
         // Prima connessione: file non ancora creato
       }
@@ -140,7 +158,7 @@ export default function App() {
           <div className="card">
             <h2>Agenda & Ambulatori</h2>
             <p className="muted">
-              Sedi configurate: {studioSettings.locations.map((l) => l.name).join(' · ')}.
+              Sedi configurate: {(studioSettings.locations || []).map((l) => l.name).join(' · ')}.
             </p>
           </div>
         )}
@@ -149,7 +167,7 @@ export default function App() {
           <div className="card">
             <h2>Referto Specialistico</h2>
             <p className="muted">
-              Editor referto stile Ghisolfi, calcolatori PSA/PSADT/PSAD e importatore documenti in arrivo nei prossimi blocchi.
+              Editor referto stile Ghisolfi e calcolatori PSA/PSADT/PSAD in arrivo nel Blocco 5.
             </p>
           </div>
         )}
@@ -162,12 +180,10 @@ export default function App() {
         )}
 
         {activeTab === 'settings' && (
-          <div className="card">
-            <h2>Impostazioni Studio</h2>
-            <p className="muted">
-              Qui collegheremo Google Drive, la tua chiave Gemini personale (BYOK), le sedi con indirizzi e gli account segreteria.
-            </p>
-          </div>
+          <StudioSettingsView
+            settings={studioSettings}
+            onSaveSettings={setStudioSettings}
+          />
         )}
       </main>
     </div>
