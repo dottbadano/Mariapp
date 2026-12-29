@@ -4,8 +4,10 @@ import ClinicalTextImporter from '../scanner/ClinicalTextImporter.jsx';
 import PsaTrackerTool, { getLatestPsa } from '../tools/PsaTrackerTool.jsx';
 import PsaDensityTool from '../tools/PsaDensityTool.jsx';
 import ProstateBiopsyPanel from '../tools/ProstateBiopsyPanel.jsx';
+import HealthCardScannerButton from '../tools/HealthCardScannerButton.jsx';
 import DrugTableEditor from './DrugTableEditor.jsx';
 import ReportActionBar from './ReportActionBar.jsx';
+import { decodeCodiceFiscale } from '../../engine/codiceFiscale.js';
 
 export function createEmptyReport() {
   const today = new Date().toISOString().slice(0, 10);
@@ -13,6 +15,7 @@ export function createEmptyReport() {
     patient: {
       lastName: '',
       firstName: '',
+      fiscalCode: '',
       sex: 'M',
       birthDate: '',
       phone: '',
@@ -46,6 +49,38 @@ export default function ReportEditor({
 
   const updatePatient = (field, value) => {
     onChange({ ...report, patient: { ...report.patient, [field]: value } });
+  };
+
+  const handleFiscalCodeChange = (raw) => {
+    const clean = raw.toUpperCase().replace(/\s+/g, '');
+    const decoded = decodeCodiceFiscale(clean);
+    if (decoded) {
+      onChange({
+        ...report,
+        patient: {
+          ...report.patient,
+          fiscalCode: clean,
+          birthDate: report.patient.birthDate || decoded.birthDate,
+          sex: decoded.sex,
+        },
+      });
+    } else {
+      updatePatient('fiscalCode', clean);
+    }
+  };
+
+  const handleCardScanned = (data) => {
+    onChange({
+      ...report,
+      patient: {
+        ...report.patient,
+        lastName: data.lastName || report.patient.lastName,
+        firstName: data.firstName || report.patient.firstName,
+        fiscalCode: data.fiscalCode || report.patient.fiscalCode,
+        birthDate: data.birthDate || report.patient.birthDate,
+        sex: data.sex || report.patient.sex,
+      },
+    });
   };
 
   const updateField = (field, value) => {
@@ -95,7 +130,11 @@ export default function ReportEditor({
           <h2 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
             <User size={18} /> Anagrafica Paziente
           </h2>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <HealthCardScannerButton
+              apiKey={studioSettings?.geminiApiKey}
+              onScanned={handleCardScanned}
+            />
             {isMale && (
               <button
                 type="button"
@@ -134,6 +173,14 @@ export default function ReportEditor({
             value={report.patient.firstName}
             onChange={(e) => updatePatient('firstName', e.target.value)}
             style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)' }}
+          />
+          <input
+            type="text"
+            placeholder="Codice Fiscale"
+            maxLength={16}
+            value={report.patient.fiscalCode || ''}
+            onChange={(e) => handleFiscalCodeChange(e.target.value)}
+            style={{ padding: 9, borderRadius: 8, border: '1px solid var(--border)', textTransform: 'uppercase' }}
           />
           <select
             value={report.patient.sex}
