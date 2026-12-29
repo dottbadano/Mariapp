@@ -238,7 +238,7 @@ body {
   color: var(--text-secondary);
 }
 
-/* ===== FORM CONTROLS (GLOBAL ENTERPRISE POLISH) ===== */
+/* ===== FORM CONTROLS ===== */
 input[type='text'],
 input[type='email'],
 input[type='password'],
@@ -318,7 +318,7 @@ label {
 }
 
 .btn:disabled {
-  opacity: 0.55;
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
@@ -332,6 +332,49 @@ label {
 .btn-primary:hover:not(:disabled) {
   background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
   border-color: #1e293b;
+}
+
+/* ===== MAGIC LAMP & GENIE ANIMATION ===== */
+.magic-lamp-svg {
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.magic-lamp-svg .lamp-genie {
+  opacity: 0;
+  transform: translateY(7px) scale(0.35);
+  transform-origin: 21px 16px;
+  transition: opacity 0.2s ease, transform 0.3s ease;
+}
+
+.magic-lamp-svg.is-active .lamp-genie {
+  opacity: 1;
+  animation: genieEmerge 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+    genieFloat 1.4s ease-in-out 0.55s infinite;
+}
+
+@keyframes genieEmerge {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.25);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes genieFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
 }
 
 /* ===== BADGES ===== */
