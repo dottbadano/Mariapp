@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Sparkles, Download, CloudUpload } from 'lucide-react';
+import { Download, CloudUpload } from 'lucide-react';
+import MagicLampIcon from '../icons/MagicLampIcon.jsx';
 import { refineReportText } from '../../engine/aiRefine.js';
 import { buildReportFileName, buildReportPdfBlob, downloadReportPdf } from '../../engine/printA4.js';
 import { ensureFolder, ensureMariAppFolders, uploadBlobToFolder } from '../../engine/googleDrive.js';
@@ -11,10 +12,14 @@ export default function ReportActionBar({
   onApplyRefined,
 }) {
   const [busyAi, setBusyAi] = useState(false);
+  const [genieFlash, setGenieFlash] = useState(false);
   const [busyDrive, setBusyDrive] = useState(false);
   const [msg, setMsg] = useState('');
 
   const handleRefine = async () => {
+    setGenieFlash(true);
+    setTimeout(() => setGenieFlash(false), 1800);
+
     setBusyAi(true);
     setMsg('');
     try {
@@ -22,7 +27,7 @@ export default function ReportActionBar({
       onApplyRefined(refined);
       setMsg('Referto strutturato pronto. Controllalo prima di stampare.');
     } catch (err) {
-      setMsg(`Errore AI: ${err.message}`);
+      setMsg(`Errore: ${err.message}`);
     } finally {
       setBusyAi(false);
     }
@@ -60,7 +65,8 @@ export default function ReportActionBar({
     <div className="card" style={{ background: '#f8fafc' }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <button type="button" className="btn" onClick={handleRefine} disabled={busyAi}>
-          <Sparkles size={16} /> {busyAi ? 'Creazione referto...' : 'Crea referto strutturato'}
+          <MagicLampIcon size={20} active={busyAi || genieFlash} />
+          {busyAi ? 'Creazione referto...' : 'Crea referto strutturato'}
         </button>
 
         <button type="button" className="btn btn-primary" onClick={handleDownload}>
