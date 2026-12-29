@@ -3,8 +3,34 @@ const SCAN_INBOX_NAME = '_scan_inbox';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 
-let accessToken = null;
+const TOKEN_KEY = 'mariapp_google_token';
+const EXP_KEY = 'mariapp_google_token_exp';
+const CONSENT_KEY = 'mariapp_google_consented';
+
+let accessToken = loadSavedToken();
 let tokenClient = null;
+
+function loadSavedToken() {
+  try {
+    const token = localStorage.getItem(TOKEN_KEY);
+    const exp = Number(localStorage.getItem(EXP_KEY) || 0);
+    if (token && Date.now() < exp) return token;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function saveToken(token, expiresInSec = 3500) {
+  accessToken = token;
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(EXP_KEY, String(Date.now() + Math.max(60, expiresInSec - 120) * 1000));
+    localStorage.setItem(CONSENT_KEY, '1');
+  } catch {
+    // ignore
+  }
+}
 
 export function getStoredClientId() {
   return (
@@ -15,7 +41,12 @@ export function getStoredClientId() {
 }
 
 export function getDriveAccessToken() {
+  if (!accessToken) accessToken = loadSavedToken();
   return accessToken;
+}
+
+export function isDriveConnected() {
+  return Boolean(getDriveAccessToken());
 }
 
 export function initGoogleAuth(clientId, onToken) {
@@ -25,7 +56,7 @@ export function initGoogleAuth(clientId, onToken) {
     scope: 'https://www.googleapis.com/auth/drive.file email profile',
     callback: (resp) => {
       if (resp?.access_token) {
-        accessToken = resp.access_token;
+        saveToken(resp.access_token, Number(resp.expires_in || 3500));
         onToken(resp.access_token);
       }
     },
@@ -37,22 +68,26 @@ export function requestDriveToken() {
   if (!tokenClient) {
     throw new Error('Google Client ID non configurato nelle Impostazioni.');
   }
-  tokenClient.requestAccessToken({ prompt: 'consent' });
-}
-
-export function isDriveConnected() {
-  return Boolean(accessToken);
+  const alreadyConsented = localStorage.getItem(CONSENT_KEY) === '1';
+  tokenClient.requestAccessToken({ prompt: alreadyConsented ? '' : 'consent' });
 }
 
 async function driveFetch(url, options = {}) {
-  if (!accessToken) throw new Error('Google Drive non connesso.');
+  const token = getDriveAccessToken();
+  if (!token) throw new Error('Google Drive non connesso.');
   const res = await fetch(url, {
     ...options,
     headers: {
-      Authorization: `Bearer ${accessToken}`,
+      Authorization: `Bearer ${token}`,
       ...(options.headers || {}),
     },
   });
+  if (res.status === 401) {
+    accessToken = null;
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(EXP_KEY);
+    throw new Error('Sessione Google scaduta. Clicca "Accedi con Google" per rinnovarla.');
+  }
   if (!res.ok) {
     const msg = await res.text().catch(() => '');
     throw new Error(`Errore Google Drive (${res.status}): ${msg.slice(0, 140)}`);
