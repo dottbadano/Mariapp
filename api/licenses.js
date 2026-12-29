@@ -22,16 +22,24 @@ function getSupabaseConfig() {
   if (!url || !key) {
     throw new Error('Variabili SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY non configurate su Vercel.');
   }
+  if (key.startsWith('sb_publishable_')) {
+    throw new Error(
+      'In SUPABASE_SERVICE_ROLE_KEY hai incollato la chiave Publishable (sb_publishable_...). Sostituiscila con la Secret key (sb_secret_... oppure service_role).'
+    );
+  }
   return { url, key };
 }
 
 async function sbFetch(path, options = {}) {
   const { url, key } = getSupabaseConfig();
+  const authHeaders = key.startsWith('sb_secret_')
+    ? { apikey: key }
+    : { apikey: key, Authorization: `Bearer ${key}` };
+
   const res = await fetch(`${url}/rest/v1/${path}`, {
     ...options,
     headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
+      ...authHeaders,
       'Content-Type': 'application/json',
       ...(options.headers || {}),
     },
