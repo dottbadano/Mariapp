@@ -113,7 +113,6 @@ export default function SecretaryManager({ doctorEmail, secretaries = [], locati
         Limite account: <strong>{maxAllowed === Infinity ? 'Illimitate' : `massimo ${maxAllowed}`}</strong>.
       </p>
 
-      {/* Passo 1: Stato Delega Drive */}
       <div
         style={{
           display: 'flex',
@@ -145,7 +144,6 @@ export default function SecretaryManager({ doctorEmail, secretaries = [], locati
         </button>
       </div>
 
-      {/* Elenco segreterie accreditate */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
         {list.length === 0 && <p className="muted">Nessuna segreteria accreditata.</p>}
         {list.map((sec) => (
@@ -188,7 +186,6 @@ export default function SecretaryManager({ doctorEmail, secretaries = [], locati
         ))}
       </div>
 
-      {/* Form aggiunta segreteria */}
       {allowedToAdd ? (
         <form onSubmit={handleAdd} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input
