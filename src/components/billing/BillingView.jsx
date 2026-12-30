@@ -1,711 +1,816 @@
 import React, { useMemo, useState } from 'react';
+import { jsPDF } from 'jspdf';
 import {
   Receipt,
+  Plus,
+  Trash2,
   Download,
+  FileText,
   Copy,
   Send,
-  Trash2,
-  Settings2,
-  FileSpreadsheet,
-  UserCheck,
+  Calendar,
   Save,
+  Building2,
+  Briefcase,
 } from 'lucide-react';
-import HealthCardScannerButton from '../tools/HealthCardScannerButton.jsx';
-import { decodeCodiceFiscale } from '../../engine/codiceFiscale.js';
-import {
-  buildReceiptFileName,
-  buildReceiptPdfBlob,
-  downloadReceiptPdf,
-} from '../../engine/receiptPdf.js';
-import {
-  ensureFolder,
-  ensureMariAppFolders,
-  saveJsonFile,
-  uploadBlobToFolder,
-} from '../../engine/googleDrive.js';
+import { saveJsonFile } from '../../engine/googleDrive.js';
+import { DEFAULT_SERVICES } from '../settings/ServiceTariffManager.jsx';
 
-const SERVICE_PRESETS = [
-  'Prima visita urologica',
-  'Visita urologica di controllo',
-  'Visita urologica + Ecografia FAST',
-  'Biopsia prostatica',
-  'Cistoscopia ambulatoriale',
-];
-
-function euro(n) {
-  return `€ ${Number(n || 0).toLocaleString('it-IT', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+function formatEur(n) {
+  return `€ ${Number(n || 0).toFixed(2).replace('.', ',')}`;
 }
 
-function calcEntryAmounts(gross, structurePct, taxPct) {
-  const g = Math.max(0, Number(gross) || 0);
-  const sPct = Math.max(0, Math.min(100, Number(structurePct) || 0));
-  const tPct = Math.max(0, Math.min(100, Number(taxPct) || 0));
-  const structureFee = (g * sPct) / 100;
-  const taxable = g - structureFee;
-  const estTax = (taxable * tPct) / 100;
-  const net = taxable - estTax;
-  return { gross: g, structureFee, taxable, estTax, net };
+function formatDateIt(iso) {
+  if (!iso || !iso.includes('-')) return iso || '-';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function downloadReceiptPdf(entry, studioSettings) {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const W = 210;
+  const marginX = 18;
+  const gross = Number(entry.grossAmount || 0);
+  const needsStamp = gross > 77.47;
+  const stampAmount = needsStamp ? 2 : 0;
+  const total = gross + stampAmount;
+
+  let y = 20;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.text(studioSettings.doctorName || 'Medico Specialista', marginX, y);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  y += 5.5;
+  if (studioSettings.specialty) {
+    doc.text(studioSettings.specialty, marginX, y);
+    y += 4.8;
+  }
+  const fiscalLine = [
+    studioSettings.vatNumber ? `P.IVA: ${studioSettings.vatNumber}` : '',
+    studioSettings.doctorFiscalCode ? `C.F.: ${studioSettings.doctorFiscalCode}` : '',
+    studioSettings.orderCode || '',
+  ]
+    .filter(Boolean)
+    .join('  ·  ');
+  if (fiscalLine) {
+    doc.text(fiscalLine, marginX, y);
+    y += 4.8;
+  }
+  if (studioSettings.phone || studioSettings.email) {
+    doc.text(
+      [studioSettings.phone ? `Tel: ${studioSettings.phone}` : '', studioSettings.email || '']
+        .filter(Boolean)
+        .join('  ·  '),
+      marginX,
+      y
+    );
+    y += 5;
+  }
+
+  doc.setDrawColor(30, 41, 59);
+  doc.setLineWidth(0.4);
+  doc.line(marginX, y + 2, W - marginX, y + 2);
+  y += 12;
+
+  // Intestazione Ricevuta
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text(`RICEVUTA SANITARIA N. ${entry.receiptNumber || '-'}`, marginX, y);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  doc.text(`Data: ${formatDateIt(entry.date)}`, W - marginX, y, { align: 'right' });
+  y += 10;
+
+  // Dati paziente
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.rect(marginX, y, W - marginX * 2, 20, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text(`PAZIENTE: ${entry.patientName || '-'}`, marginX + 4, y + 7);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`Codice Fiscale: ${entry.fiscalCode || 'Non indicato'}`, marginX + 4, y + 13);
+  if (entry.locationName) {
+    doc.text(`Sede: ${entry.locationName}`, W - marginX - 4, y + 13, { align: 'right' });
+  }
+  y += 28;
+
+  // Tabella prestazione
+  doc.setFillColor(241, 245, 249);
+  doc.rect(marginX, y, W - marginX * 2, 8, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text('Descrizione prestazione sanitaria', marginX + 3, y + 5.5);
+  doc.text('Importo', W - marginX - 3, y + 5.5, { align: 'right' });
+  y += 8;
+
+  doc.rect(marginX, y, W - marginX * 2, 16);
+  doc.setFont('helvetica', 'normal');
+  const descLines = doc.splitTextToSize(entry.serviceName || 'Visita specialistica', W - marginX * 2 - 42);
+  doc.text(descLines.slice(0, 2), marginX + 3, y + 6.5);
+  doc.text(formatEur(gross), W - marginX - 3, y + 6.5, { align: 'right' });
+  y += 16;
+
+  if (needsStamp) {
+    doc.rect(marginX, y, W - marginX * 2, 9);
+    doc.text('Imposta di bollo (assolta sull’originale per importi > € 77,47)', marginX + 3, y + 6);
+    doc.text(formatEur(stampAmount), W - marginX - 3, y + 6, { align: 'right' });
+    y += 9;
+  }
+
+  doc.setFillColor(15, 23, 42);
+  doc.rect(marginX, y, W - marginX * 2, 10, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('TOTALE QUIETANZATO', marginX + 3, y + 6.8);
+  doc.text(formatEur(total), W - marginX - 3, y + 6.8, { align: 'right' });
+  doc.setTextColor(15, 23, 42);
+  y += 18;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(`Modalità di pagamento: ${entry.paymentMethod || 'Tracciabile (POS / Bonifico)'}`, marginX, y);
+  y += 7;
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(8.5);
+  doc.text(
+    'Prestazione sanitaria esente IVA ai sensi dell’art. 10, n. 18 del D.P.R. 633/1972.',
+    marginX,
+    y
+  );
+  y += 5;
+  if (needsStamp) {
+    doc.text(
+      'Imposta di bollo € 2,00 applicata ai sensi del D.P.R. 642/1972 (spesa detraibile se pagata con mezzo tracciabile).',
+      marginX,
+      y
+    );
+  }
+
+  const safeName = String(entry.patientName || 'Paziente').trim().replace(/\s+/g, '_');
+  doc.save(`Ricevuta_${entry.receiptNumber || 'N'}_${safeName}_${entry.date || ''}.pdf`);
 }
 
 export default function BillingView({
   entries = [],
-  studioSettings,
-  currentReport,
+  visits = [],
+  studioSettings = {},
+  currentReport = null,
   driveConnected = false,
+  billingProfile = 'intramoenia',
   onChangeEntries,
   onSaveStudioSettings,
 }) {
+  const canAlpi = billingProfile === 'intramoenia' || billingProfile === 'both';
+  const canPrivate = billingProfile === 'private' || billingProfile === 'both';
+
+  const [activeMode, setActiveMode] = useState(() =>
+    billingProfile === 'private' ? 'private' : 'intramoenia'
+  );
+  const currentMode = billingProfile === 'both' ? activeMode : billingProfile;
+
   const currentYear = String(new Date().getFullYear());
-  const currentMonth = new Date().toISOString().slice(0, 7);
-
   const [selectedYear, setSelectedYear] = useState(currentYear);
-  const [selectedLocation, setSelectedLocation] = useState('');
-  const [showConfig, setShowConfig] = useState(false);
-  const [busyFic, setBusyFic] = useState(false);
+  const [selectedAgendaId, setSelectedAgendaId] = useState('');
   const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  // Impostazioni fiscali / intramoenia salvate in studioSettings
-  const [cfg, setCfg] = useState({
-    billingRegime: studioSettings.billingRegime || 'intramoenia',
-    structureFeePct: studioSettings.structureFeePct ?? 25,
-    estimatedTaxPct: studioSettings.estimatedTaxPct ?? 38,
-    fiscalVat: studioSettings.fiscalVat || '',
-    fiscalCodeDoctor: studioSettings.fiscalCodeDoctor || '',
-    ficToken: studioSettings.ficToken || '',
-    ficCompanyId: studioSettings.ficCompanyId || '',
-  });
+  // Parametri fiscali salvati in studioSettings
+  const [alpiRetentionPct, setAlpiRetentionPct] = useState(
+    () => String(studioSettings.alpiRetentionPct ?? 25)
+  );
+  const [taxEstimatePct, setTaxEstimatePct] = useState(
+    () => String(studioSettings.taxEstimatePct ?? 35)
+  );
+  const [vatNumber, setVatNumber] = useState(() => studioSettings.vatNumber || '');
+  const [doctorFiscalCode, setDoctorFiscalCode] = useState(
+    () => studioSettings.doctorFiscalCode || ''
+  );
+  const [ficCompanyId, setFicCompanyId] = useState(() => studioSettings.ficCompanyId || '');
+  const [ficToken, setFicToken] = useState(() => studioSettings.ficToken || '');
 
-  // Modulo registrazione prestazione
+  const services = useMemo(() => {
+    return Array.isArray(studioSettings.services) && studioSettings.services.length
+      ? studioSettings.services
+      : DEFAULT_SERVICES;
+  }, [studioSettings.services]);
+
   const [form, setForm] = useState({
     date: new Date().toISOString().slice(0, 10),
-    lastName: '',
-    firstName: '',
+    patientName: '',
     fiscalCode: '',
     locationName: studioSettings.locations?.[0]?.name || '',
-    service: 'Prima visita urologica',
-    grossAmount: '150',
-    structureFeePct: String(studioSettings.structureFeePct ?? 25),
-    paymentMethod: 'POS / Carta (tracciabile)',
-    bolloChargedToPatient: false,
+    serviceName: services[0]?.name || 'Prima visita urologica',
+    grossAmount: String(services[0]?.price ?? 150),
+    paymentMethod: 'POS / Carta',
     notes: '',
   });
 
-  const persistEntries = async (next) => {
-    onChangeEntries(next);
-    localStorage.setItem('mariapp_billing_entries', JSON.stringify(next));
+  const persistEntries = async (nextEntries, okMsg = '') => {
+    onChangeEntries(nextEntries);
+    localStorage.setItem('mariapp_billing_entries', JSON.stringify(nextEntries));
     if (driveConnected) {
       try {
         await saveJsonFile('registro_economico.json', {
           updatedAt: new Date().toISOString(),
-          entries: next,
+          entries: nextEntries,
         });
       } catch {
-        // silenzioso
+        // silenzioso se offline
       }
     }
+    if (okMsg) setMsg(okMsg);
   };
 
-  const handleSaveConfig = async () => {
-    const updated = {
-      ...studioSettings,
-      billingRegime: cfg.billingRegime,
-      structureFeePct: Number(cfg.structureFeePct) || 0,
-      estimatedTaxPct: Number(cfg.estimatedTaxPct) || 0,
-      fiscalVat: cfg.fiscalVat.trim(),
-      fiscalCodeDoctor: cfg.fiscalCodeDoctor.trim().toUpperCase(),
-      ficToken: cfg.ficToken.trim(),
-      ficCompanyId: cfg.ficCompanyId.trim(),
-    };
-    onSaveStudioSettings(updated);
-    localStorage.setItem('mariapp_studio_settings', JSON.stringify(updated));
-    setForm((prev) => ({ ...prev, structureFeePct: String(updated.structureFeePct) }));
-    if (driveConnected) {
-      try {
+  const handleSaveFiscalConfig = async () => {
+    setBusy(true);
+    setMsg('');
+    try {
+      const updated = {
+        ...studioSettings,
+        alpiRetentionPct: Number(String(alpiRetentionPct).replace(',', '.')) || 0,
+        taxEstimatePct: Number(String(taxEstimatePct).replace(',', '.')) || 0,
+        vatNumber: vatNumber.trim(),
+        doctorFiscalCode: doctorFiscalCode.trim().toUpperCase(),
+        ficCompanyId: ficCompanyId.trim(),
+        ficToken: ficToken.trim(),
+      };
+      onSaveStudioSettings(updated);
+      localStorage.setItem('mariapp_studio_settings', JSON.stringify(updated));
+      if (driveConnected) {
         await saveJsonFile('studio_settings.json', updated);
-      } catch {
-        // ignore
       }
+      setMsg('Parametri contabili salvati sul tuo Google Drive.');
+    } catch (err) {
+      setMsg(`Errore salvataggio parametri: ${err.message}`);
+    } finally {
+      setBusy(false);
     }
-    setShowConfig(false);
-    setMsg('Parametri Intramoenia / Fiscali salvati.');
   };
 
-  const handleImportFromOpenReport = () => {
+  const handleImportFromAgenda = (visitId) => {
+    setSelectedAgendaId(visitId);
+    const v = visits.find((item) => item.id === visitId);
+    if (!v) return;
+    const matchedService = services.find((s) => s.name === v.visitType);
+    const priceToUse =
+      Number(v.price) > 0
+        ? Number(v.price)
+        : matchedService
+        ? Number(matchedService.price || 0)
+        : Number(form.grossAmount || 0);
+
+    setForm((prev) => ({
+      ...prev,
+      date: v.date || prev.date,
+      patientName: `${(v.lastName || '').toUpperCase()} ${v.firstName || ''}`.trim(),
+      fiscalCode: (v.fiscalCode || '').toUpperCase(),
+      locationName: v.locationName || prev.locationName,
+      serviceName: v.visitType || prev.serviceName,
+      grossAmount: String(priceToUse),
+    }));
+    setMsg(`Dati precompilati dall’Agenda: ${v.lastName} ${v.firstName} (€ ${priceToUse.toFixed(2).replace('.', ',')}).`);
+  };
+
+  const handleImportFromCurrentReport = () => {
     const p = currentReport?.patient;
-    if (!p || (!p.lastName && !p.firstName)) {
+    if (!p?.lastName) {
       setMsg('Nessun paziente compilato nel Referto aperto.');
       return;
     }
     setForm((prev) => ({
       ...prev,
       date: p.visitDate || prev.date,
-      lastName: p.lastName || '',
-      firstName: p.firstName || '',
-      fiscalCode: p.fiscalCode || '',
+      patientName: `${(p.lastName || '').toUpperCase()} ${p.firstName || ''}`.trim(),
+      fiscalCode: (p.fiscalCode || '').toUpperCase(),
       locationName: p.locationName || prev.locationName,
     }));
-    setMsg(`Dati importati dal Referto: ${p.lastName} ${p.firstName}`);
+    setMsg(`Dati importati dal Referto aperto (${p.lastName} ${p.firstName}).`);
   };
 
-  const handleCardScanned = (data) => {
+  const handleSelectTariff = (serviceName) => {
+    const found = services.find((s) => s.name === serviceName);
     setForm((prev) => ({
       ...prev,
-      lastName: data.lastName || prev.lastName,
-      firstName: data.firstName || prev.firstName,
-      fiscalCode: data.fiscalCode || prev.fiscalCode,
+      serviceName,
+      grossAmount: found ? String(found.price ?? 0) : prev.grossAmount,
     }));
-    setMsg('Dati letti dalla Tessera Sanitaria.');
   };
 
-  const buildNewEntry = () => {
-    const year = (form.date || currentYear).slice(0, 4);
-    const sameYearCount = entries.filter((e) => (e.date || '').startsWith(year)).length;
-    return {
+  const handleAddEntry = async (e) => {
+    e.preventDefault();
+    if (!form.patientName.trim()) return;
+    const gross = Number(String(form.grossAmount).replace(',', '.')) || 0;
+    const yearPrefix = (form.date || currentYear).slice(0, 4);
+    const sameYearPrivate = entries.filter(
+      (en) => en.regime === 'private' && String(en.date || '').startsWith(yearPrefix)
+    );
+    const nextReceiptNum = `${sameYearPrivate.length + 1}/${yearPrefix}`;
+
+    const entry = {
       id: `bill-${Date.now()}`,
-      receiptNumber: sameYearCount + 1,
-      date: form.date || new Date().toISOString().slice(0, 10),
-      lastName: form.lastName.trim(),
-      firstName: form.firstName.trim(),
+      regime: currentMode,
+      receiptNumber: currentMode === 'private' ? nextReceiptNum : '',
+      date: form.date,
+      patientName: form.patientName.trim(),
       fiscalCode: form.fiscalCode.trim().toUpperCase(),
       locationName: form.locationName,
-      service: form.service.trim() || 'Visita specialistica urologica',
-      grossAmount: Number(String(form.grossAmount).replace(',', '.')) || 0,
-      structureFeePct: Number(String(form.structureFeePct).replace(',', '.')) || 0,
-      estimatedTaxPct: Number(cfg.estimatedTaxPct) || 0,
+      serviceName: form.serviceName.trim() || 'Visita specialistica',
+      grossAmount: gross,
       paymentMethod: form.paymentMethod,
-      bolloChargedToPatient: form.bolloChargedToPatient,
       notes: form.notes.trim(),
-      regime: cfg.billingRegime,
     };
-  };
 
-  const resetPatientFields = () => {
+    await persistEntries(
+      [entry, ...entries],
+      `Prestazione registrata (${currentMode === 'intramoenia' ? 'Intramoenia ALPI' : `Ricevuta ${nextReceiptNum}`}).`
+    );
+    setSelectedAgendaId('');
     setForm((prev) => ({
       ...prev,
-      lastName: '',
-      firstName: '',
+      patientName: '',
       fiscalCode: '',
       notes: '',
     }));
   };
 
-  const handleSaveOnly = async () => {
-    if (!form.lastName.trim()) {
-      setMsg('Inserisci almeno il Cognome del paziente.');
-      return;
-    }
-    const entry = buildNewEntry();
-    if (entry.grossAmount <= 0) {
-      setMsg('Inserisci un importo lordo maggiore di 0.');
-      return;
-    }
-    await persistEntries([entry, ...entries]);
-    resetPatientFields();
-    setMsg(`Prestazione registrata nel conteggio annuo (${entry.lastName} · ${euro(entry.grossAmount)}).`);
+  const handleDeleteEntry = async (id) => {
+    await persistEntries(
+      entries.filter((en) => en.id !== id),
+      'Voce rimossa dal registro.'
+    );
   };
 
-  const handleSaveAndPdf = async () => {
-    if (!form.lastName.trim()) {
-      setMsg('Inserisci almeno il Cognome del paziente.');
-      return;
-    }
-    const entry = buildNewEntry();
-    if (entry.grossAmount <= 0) {
-      setMsg('Inserisci un importo lordo maggiore di 0.');
-      return;
-    }
-    await persistEntries([entry, ...entries]);
-    const mergedSettings = { ...studioSettings, ...cfg };
-    downloadReceiptPdf(entry, mergedSettings);
-
-    if (driveConnected) {
-      try {
-        const blob = buildReceiptPdfBlob(entry, mergedSettings);
-        const { rootId } = await ensureMariAppFolders();
-        const yearFolder = await ensureFolder(`Ricevute_${entry.date.slice(0, 4)}`, rootId);
-        await uploadBlobToFolder(buildReceiptFileName(entry), blob, 'application/pdf', yearFolder);
-        setMsg(`Ricevuta PDF scaricata e salvata su Drive in Ricevute_${entry.date.slice(0, 4)}.`);
-      } catch {
-        setMsg('Ricevuta PDF scaricata e salvata nel registro.');
-      }
-    } else {
-      setMsg('Ricevuta PDF scaricata e salvata nel registro.');
-    }
-    resetPatientFields();
+  const handleCopyFiscalData = async (en) => {
+    const text = `Paziente: ${en.patientName}\nCF: ${en.fiscalCode || '-'}\nData: ${formatDateIt(en.date)}\nPrestazione: ${en.serviceName}\nImporto: ${formatEur(en.grossAmount)}\nPagamento: ${en.paymentMethod || '-'}`;
+    await navigator.clipboard.writeText(text).catch(() => {});
+    setMsg(`Dati fiscali copiati negli appunti per ${en.patientName}.`);
   };
 
-  const handleSendToFic = async () => {
-    if (!cfg.ficToken || !cfg.ficCompanyId) {
-      setShowConfig(true);
-      setMsg('Inserisci prima Token API e Company ID di Fatture in Cloud nella configurazione qui sopra.');
+  const handleSendFicDraft = async (en) => {
+    if (!ficCompanyId.trim() || !ficToken.trim()) {
+      setMsg('Inserisci prima Company ID e Access Token di Fatture in Cloud qui sopra e clicca Salva parametri.');
       return;
     }
-    if (!form.lastName.trim()) {
-      setMsg('Inserisci almeno il Cognome del paziente.');
-      return;
-    }
-    const entry = buildNewEntry();
-    setBusyFic(true);
+    setBusy(true);
     setMsg('');
     try {
       const res = await fetch('/api/fic', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-fic-token': cfg.ficToken,
-          'x-fic-company-id': cfg.ficCompanyId,
-        },
-        body: JSON.stringify(entry),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyId: ficCompanyId.trim(),
+          accessToken: ficToken.trim(),
+          entry: en,
+        }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Errore Fatture in Cloud');
-      await persistEntries([{ ...entry, ficDocumentId: data.documentId }, ...entries]);
-      resetPatientFields();
-      setMsg(`Inviato a Fatture in Cloud (ID documento: ${data.documentId}) e salvato nel registro.`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Errore Fatture in Cloud (${res.status})`);
+      setMsg(`Bozza inviata su Fatture in Cloud per ${en.patientName}!`);
     } catch (err) {
-      setMsg(err.message);
+      setMsg(`Fatture in Cloud: ${err.message}`);
     } finally {
-      setBusyFic(false);
+      setBusy(false);
     }
   };
 
-  const handleCopyFiscal = async () => {
-    const text = [
-      `Paziente: ${form.lastName.toUpperCase()} ${form.firstName}`.trim(),
-      `Codice Fiscale: ${form.fiscalCode.toUpperCase() || '-'}`,
-      `Data: ${form.date}`,
-      `Prestazione: ${form.service}`,
-      `Importo: ${euro(Number(String(form.grossAmount).replace(',', '.')) || 0)}`,
-      `Pagamento: ${form.paymentMethod}`,
-    ].join('\n');
-    await navigator.clipboard.writeText(text).catch(() => {});
-    setMsg('Dati fiscali copiati negli appunti (pronti da incollare sul tuo gestionale).');
-  };
+  const visibleEntries = useMemo(() => {
+    return entries
+      .filter((en) => {
+        const reg = en.regime || 'intramoenia';
+        if (reg !== currentMode) return false;
+        if (selectedYear && !String(en.date || '').startsWith(selectedYear)) return false;
+        return true;
+      })
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  }, [entries, currentMode, selectedYear]);
+
+  const totals = useMemo(() => {
+    const gross = visibleEntries.reduce((acc, en) => acc + (Number(en.grossAmount) || 0), 0);
+    const retPct = Number(String(alpiRetentionPct).replace(',', '.')) || 0;
+    const taxPct = Number(String(taxEstimatePct).replace(',', '.')) || 0;
+    const retention = (gross * retPct) / 100;
+    const taxable = Math.max(0, gross - retention);
+    const taxes = (taxable * taxPct) / 100;
+    const net = Math.max(0, taxable - taxes);
+    return { gross, retention, taxable, taxes, net, count: visibleEntries.length };
+  }, [visibleEntries, alpiRetentionPct, taxEstimatePct]);
 
   const handleExportCsv = () => {
-    const header = 'Data;Cognome;Nome;Codice Fiscale;Sede;Prestazione;Lordo;Trattenuta %;Trattenuta €;Tasse Stimate %;Netto Stimato;Pagamento';
-    const rows = filteredEntries.map((e) => {
-      const calc = calcEntryAmounts(e.grossAmount, e.structureFeePct, e.estimatedTaxPct ?? cfg.estimatedTaxPct);
-      return [
-        e.date,
-        e.lastName,
-        e.firstName,
-        e.fiscalCode || '',
-        e.locationName || '',
-        e.service,
-        calc.gross.toFixed(2).replace('.', ','),
-        e.structureFeePct,
-        calc.structureFee.toFixed(2).replace('.', ','),
-        e.estimatedTaxPct ?? cfg.estimatedTaxPct,
-        calc.net.toFixed(2).replace('.', ','),
-        e.paymentMethod || '',
-      ].join(';');
-    });
-    const csv = [header, ...rows].join('\n');
+    const header = [
+      'Data',
+      'Regime',
+      'N_Ricevuta',
+      'Paziente',
+      'Codice_Fiscale',
+      'Sede',
+      'Prestazione',
+      'Lordo_EUR',
+      'Pagamento',
+      'Note',
+    ];
+    const rows = visibleEntries.map((en) => [
+      en.date || '',
+      en.regime || currentMode,
+      en.receiptNumber || '',
+      `"${String(en.patientName || '').replace(/"/g, '""')}"`,
+      en.fiscalCode || '',
+      `"${String(en.locationName || '').replace(/"/g, '""')}"`,
+      `"${String(en.serviceName || '').replace(/"/g, '""')}"`,
+      Number(en.grossAmount || 0).toFixed(2).replace('.', ','),
+      `"${String(en.paymentMethod || '').replace(/"/g, '""')}"`,
+      `"${String(en.notes || '').replace(/"/g, '""')}"`,
+    ]);
+    const csv = [header.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Registro_Prestazioni_${selectedYear}.csv`;
+    a.download = `Registro_${currentMode}_${selectedYear || 'tutti'}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const availableYears = useMemo(() => {
-    const set = new Set([currentYear]);
-    entries.forEach((e) => {
-      if (e.date) set.add(e.date.slice(0, 4));
-    });
-    return Array.from(set).sort().reverse();
-  }, [entries, currentYear]);
-
-  const filteredEntries = useMemo(() => {
-    return entries
-      .filter((e) => (!selectedYear || (e.date || '').startsWith(selectedYear)))
-      .filter((e) => (!selectedLocation || e.locationName === selectedLocation))
-      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  }, [entries, selectedYear, selectedLocation]);
-
-  const totals = useMemo(() => {
-    return filteredEntries.reduce(
-      (acc, e) => {
-        const c = calcEntryAmounts(e.grossAmount, e.structureFeePct, e.estimatedTaxPct ?? cfg.estimatedTaxPct);
-        acc.gross += c.gross;
-        acc.structureFee += c.structureFee;
-        acc.estTax += c.estTax;
-        acc.net += c.net;
-        if ((e.date || '').startsWith(currentMonth)) acc.monthGross += c.gross;
-        return acc;
-      },
-      { gross: 0, structureFee: 0, estTax: 0, net: 0, monthGross: 0 }
+  const sortedAgenda = useMemo(() => {
+    return [...visits].sort((a, b) =>
+      `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`)
     );
-  }, [filteredEntries, cfg.estimatedTaxPct, currentMonth]);
-
-  const previewCalc = calcEntryAmounts(
-    String(form.grossAmount).replace(',', '.'),
-    String(form.structureFeePct).replace(',', '.'),
-    cfg.estimatedTaxPct
-  );
+  }, [visits]);
 
   return (
     <div>
-      {/* Riepilogo KPI Annuo Lordo / Netto */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12, marginBottom: 16 }}>
-        <div className="card" style={{ marginBottom: 0 }}>
-          <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 600 }}>LORDO ANNUO ({selectedYear})</div>
-          <div style={{ fontSize: '1.45rem', fontWeight: 700, marginTop: 4 }}>{euro(totals.gross)}</div>
-          <div className="muted" style={{ fontSize: '0.78rem', marginTop: 2 }}>
-            {filteredEntries.length} prestazioni · Mese: {euro(totals.monthGross)}
-          </div>
+      {/* Intestazione profilo attivo (Master può commutare; i colleghi vedono solo il profilo assegnato) */}
+      <div
+        className="card"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 10,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span className="badge ok" style={{ fontSize: '0.82rem' }}>
+            {currentMode === 'intramoenia' ? (
+              <>
+                <Building2 size={14} /> Profilo attivo: Intramoenia (ALPI)
+              </>
+            ) : (
+              <>
+                <Briefcase size={14} /> Profilo attivo: Partita IVA (Libera Professione)
+              </>
+            )}
+          </span>
+          {billingProfile === 'both' && canAlpi && canPrivate && (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className={`btn ${currentMode === 'intramoenia' ? 'btn-primary' : ''}`}
+                onClick={() => setActiveMode('intramoenia')}
+                style={{ padding: '6px 11px', fontSize: '0.8rem' }}
+              >
+                <Building2 size={14} /> Intramoenia (ALPI)
+              </button>
+              <button
+                type="button"
+                className={`btn ${currentMode === 'private' ? 'btn-primary' : ''}`}
+                onClick={() => setActiveMode('private')}
+                style={{ padding: '6px 11px', fontSize: '0.8rem' }}
+              >
+                <Briefcase size={14} /> Partita IVA
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="card" style={{ marginBottom: 0 }}>
-          <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 600 }}>TRATTENUTA STRUTTURA / ALPI</div>
-          <div style={{ fontSize: '1.45rem', fontWeight: 700, marginTop: 4, color: '#b45309' }}>
-            - {euro(totals.structureFee)}
-          </div>
-          <div className="muted" style={{ fontSize: '0.78rem', marginTop: 2 }}>
-            Imponibile medico: {euro(totals.gross - totals.structureFee)}
-          </div>
-        </div>
-
-        <div className="card" style={{ marginBottom: 0 }}>
-          <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 600 }}>
-            STIMA TASSE ({cfg.estimatedTaxPct}%)
-          </div>
-          <div style={{ fontSize: '1.45rem', fontWeight: 700, marginTop: 4, color: '#64748b' }}>
-            - {euro(totals.estTax)}
-          </div>
-          <div className="muted" style={{ fontSize: '0.78rem', marginTop: 2 }}>
-            Aliquota stimata modificabile
-          </div>
-        </div>
-
-        <div className="card" style={{ marginBottom: 0, borderColor: '#bbf7d0', background: '#f0fdf4' }}>
-          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#15803d' }}>NETTO STIMATO IN TASCA</div>
-          <div style={{ fontSize: '1.45rem', fontWeight: 700, marginTop: 4, color: '#15803d' }}>
-            {euro(totals.net)}
-          </div>
-          <div style={{ fontSize: '0.78rem', marginTop: 2, color: '#166534' }}>
-            Al netto di struttura e tasse
-          </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Anno:</label>
+          <input
+            type="number"
+            min="2020"
+            max="2040"
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(e.target.value)}
+            style={{ width: 84, padding: 7, borderRadius: 6, border: '1px solid var(--border)' }}
+          />
+          <button type="button" className="btn" onClick={handleExportCsv}>
+            <Download size={14} /> Export CSV
+          </button>
         </div>
       </div>
 
-      {/* Configurazione Intramoenia / Aliquote / Fatture in Cloud */}
-      <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <div>
-            <strong style={{ fontSize: '0.94rem' }}>
-              Regime attivo: {cfg.billingRegime === 'intramoenia' ? 'Intramoenia (ALPI)' : 'Libera Professione / P.IVA'}
-            </strong>
-            <div className="muted" style={{ fontSize: '0.82rem' }}>
-              Trattenuta struttura default: {cfg.structureFeePct}% · Stima tasse: {cfg.estimatedTaxPct}%
-              {cfg.ficToken ? ' · Fatture in Cloud collegato' : ''}
+      {msg && <div className="status-banner">{msg}</div>}
+
+      {/* KPI Riepilogo Annuo */}
+      {currentMode === 'intramoenia' ? (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <div className="card" style={{ margin: 0 }}>
+            <div className="muted" style={{ fontSize: '0.78rem' }}>Lordo Annuo ({totals.count} visite)</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 700, marginTop: 4 }}>{formatEur(totals.gross)}</div>
+          </div>
+          <div className="card" style={{ margin: 0 }}>
+            <div className="muted" style={{ fontSize: '0.78rem' }}>Trattenuta ALPI ({alpiRetentionPct}%)</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 700, marginTop: 4, color: '#b45309' }}>
+              - {formatEur(totals.retention)}
             </div>
           </div>
-          <button type="button" className="btn" onClick={() => setShowConfig((v) => !v)}>
-            <Settings2 size={15} /> {showConfig ? 'Chiudi parametri' : 'Configura % Intramoenia / Fatture in Cloud'}
+          <div className="card" style={{ margin: 0 }}>
+            <div className="muted" style={{ fontSize: '0.78rem' }}>Stima Tasse ({taxEstimatePct}%)</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 700, marginTop: 4, color: '#dc2626' }}>
+              - {formatEur(totals.taxes)}
+            </div>
+          </div>
+          <div className="card" style={{ margin: 0, background: '#f0fdf4', borderColor: '#bbf7d0' }}>
+            <div style={{ fontSize: '0.78rem', color: '#166534', fontWeight: 600 }}>Netto Stimato in Tasca</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 700, marginTop: 4, color: '#15803d' }}>
+              {formatEur(totals.net)}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <div className="card" style={{ margin: 0 }}>
+            <div className="muted" style={{ fontSize: '0.78rem' }}>Fatturato Annuo P.IVA ({selectedYear})</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 700, marginTop: 4 }}>{formatEur(totals.gross)}</div>
+          </div>
+          <div className="card" style={{ margin: 0 }}>
+            <div className="muted" style={{ fontSize: '0.78rem' }}>Ricevute Emesse</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 700, marginTop: 4 }}>{totals.count}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Parametri fiscali specifici del profilo */}
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+          <h2 style={{ margin: 0 }}>
+            {currentMode === 'intramoenia'
+              ? 'Parametri Calcolo Intramoenia (ALPI)'
+              : 'Dati Fiscali Partita IVA & Fatture in Cloud'}
+          </h2>
+          <button type="button" className="btn btn-primary" onClick={handleSaveFiscalConfig} disabled={busy} style={{ padding: '6px 12px', fontSize: '0.82rem' }}>
+            <Save size={14} /> Salva parametri
           </button>
         </div>
 
-        {showConfig && (
-          <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 12 }}>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                Modalità attività
-                <select
-                  value={cfg.billingRegime}
-                  onChange={(e) => setCfg({ ...cfg, billingRegime: e.target.value })}
-                  style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border)', marginTop: 4 }}
-                >
-                  <option value="intramoenia">Intramoenia (ALPI)</option>
-                  <option value="private">Libera Professione (P.IVA)</option>
-                </select>
+        {currentMode === 'intramoenia' ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: 4 }}>
+                Trattenuta Azienda / Clinica (%)
               </label>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                Trattenuta Struttura / Clinica (%)
-                <input
-                  type="number"
-                  min="0"
-                  max="90"
-                  value={cfg.structureFeePct}
-                  onChange={(e) => setCfg({ ...cfg, structureFeePct: e.target.value })}
-                  style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border)', marginTop: 4 }}
-                />
-              </label>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                Stima Tasse / IRPEF (%)
-                <input
-                  type="number"
-                  min="0"
-                  max="70"
-                  value={cfg.estimatedTaxPct}
-                  onChange={(e) => setCfg({ ...cfg, estimatedTaxPct: e.target.value })}
-                  style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border)', marginTop: 4 }}
-                />
-              </label>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                P.IVA Medico (per ricevute PDF)
-                <input
-                  type="text"
-                  value={cfg.fiscalVat}
-                  onChange={(e) => setCfg({ ...cfg, fiscalVat: e.target.value })}
-                  placeholder="Opzionale in intramoenia"
-                  style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border)', marginTop: 4 }}
-                />
-              </label>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                C.F. Medico (per ricevute PDF)
-                <input
-                  type="text"
-                  value={cfg.fiscalCodeDoctor}
-                  onChange={(e) => setCfg({ ...cfg, fiscalCodeDoctor: e.target.value })}
-                  placeholder="Opzionale"
-                  style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border)', marginTop: 4 }}
-                />
-              </label>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                Fatture in Cloud — Company ID
-                <input
-                  type="text"
-                  value={cfg.ficCompanyId}
-                  onChange={(e) => setCfg({ ...cfg, ficCompanyId: e.target.value })}
-                  placeholder="Es. 123456"
-                  style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border)', marginTop: 4 }}
-                />
-              </label>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600, gridColumn: '1 / -1' }}>
-                Fatture in Cloud — Token API personale (salvato solo sul tuo Google Drive)
-                <input
-                  type="password"
-                  value={cfg.ficToken}
-                  onChange={(e) => setCfg({ ...cfg, ficToken: e.target.value })}
-                  placeholder="Incolla il token generato in Fatture in Cloud → Impostazioni → API"
-                  style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border)', marginTop: 4 }}
-                />
-              </label>
+              <input
+                type="number"
+                step="0.5"
+                value={alpiRetentionPct}
+                onChange={(e) => setAlpiRetentionPct(e.target.value)}
+                style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
+              />
             </div>
-            <button type="button" className="btn btn-primary" onClick={handleSaveConfig}>
-              <Save size={15} /> Salva parametri
-            </button>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: 4 }}>
+                Stima Aliquota IRPEF / Tasse (%)
+              </label>
+              <input
+                type="number"
+                step="0.5"
+                value={taxEstimatePct}
+                onChange={(e) => setTaxEstimatePct(e.target.value)}
+                style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
+              />
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+            <input
+              type="text"
+              placeholder="Partita IVA medico"
+              value={vatNumber}
+              onChange={(e) => setVatNumber(e.target.value)}
+              style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
+            />
+            <input
+              type="text"
+              placeholder="Codice Fiscale medico"
+              value={doctorFiscalCode}
+              onChange={(e) => setDoctorFiscalCode(e.target.value.toUpperCase())}
+              style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)', textTransform: 'uppercase' }}
+            />
+            <input
+              type="text"
+              placeholder="Fatture in Cloud: Company ID (opzionale)"
+              value={ficCompanyId}
+              onChange={(e) => setFicCompanyId(e.target.value)}
+              style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
+            />
+            <input
+              type="password"
+              placeholder="Fatture in Cloud: Access Token (opzionale)"
+              value={ficToken}
+              onChange={(e) => setFicToken(e.target.value)}
+              style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
+            />
           </div>
         )}
       </div>
 
-      {/* Form Registra Prestazione / Ricevuta */}
-      <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+      {/* Form nuova registrazione con importazione 1-clic da Agenda (tariffa preimpostata) */}
+      <form onSubmit={handleAddEntry} className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Receipt size={18} /> Registra Paziente / Prestazione
+            <Receipt size={18} /> Nuova Prestazione
           </h2>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn" onClick={handleImportFromOpenReport} style={{ fontSize: '0.82rem', padding: '6px 11px' }}>
-              <UserCheck size={14} /> Importa dal Referto aperto
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              value={selectedAgendaId}
+              onChange={(e) => handleImportFromAgenda(e.target.value)}
+              style={{ padding: '7px 10px', borderRadius: 6, border: '1px solid var(--border)', fontSize: '0.82rem', maxWidth: 320 }}
+            >
+              <option value="">📅 Importa da Agenda (tariffa preimpostata)...</option>
+              {sortedAgenda.slice(0, 40).map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.date} {v.time} · {(v.lastName || '').toUpperCase()} {v.firstName} — {v.visitType}
+                  {Number(v.price) > 0 ? ` (€ ${Number(v.price).toFixed(0)})` : ''}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="btn" onClick={handleImportFromCurrentReport} style={{ padding: '7px 10px', fontSize: '0.82rem' }}>
+              <Calendar size={14} /> Da Referto aperto
             </button>
-            <HealthCardScannerButton apiKey={studioSettings.geminiApiKey} onScanned={handleCardScanned} />
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 9, marginBottom: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 8 }}>
           <input
             type="date"
             value={form.date}
             onChange={(e) => setForm({ ...form, date: e.target.value })}
-            style={{ padding: 8, borderRadius: 7, border: '1px solid var(--border)' }}
+            style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
           />
           <input
             type="text"
-            placeholder="Cognome *"
-            value={form.lastName}
-            onChange={(e) => setForm({ ...form, lastName: e.target.value })}
-            style={{ padding: 8, borderRadius: 7, border: '1px solid var(--border)' }}
+            placeholder="Cognome e Nome paziente *"
+            value={form.patientName}
+            onChange={(e) => setForm({ ...form, patientName: e.target.value })}
+            required
+            style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
           />
           <input
             type="text"
-            placeholder="Nome"
-            value={form.firstName}
-            onChange={(e) => setForm({ ...form, firstName: e.target.value })}
-            style={{ padding: 8, borderRadius: 7, border: '1px solid var(--border)' }}
-          />
-          <input
-            type="text"
-            placeholder="Codice Fiscale"
+            placeholder="Codice Fiscale paziente"
             maxLength={16}
             value={form.fiscalCode}
-            onChange={(e) => {
-              const clean = e.target.value.toUpperCase().replace(/\s+/g, '');
-              decodeCodiceFiscale(clean);
-              setForm({ ...form, fiscalCode: clean });
-            }}
-            style={{ padding: 8, borderRadius: 7, border: '1px solid var(--border)', textTransform: 'uppercase' }}
+            onChange={(e) => setForm({ ...form, fiscalCode: e.target.value.toUpperCase() })}
+            style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)', textTransform: 'uppercase' }}
+          />
+          <select
+            value={form.serviceName}
+            onChange={(e) => handleSelectTariff(e.target.value)}
+            style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
+          >
+            {services.map((s) => (
+              <option key={s.id} value={s.name}>
+                {s.name} (€ {Number(s.price || 0).toFixed(0)})
+              </option>
+            ))}
+            {!services.some((s) => s.name === form.serviceName) && form.serviceName && (
+              <option value={form.serviceName}>{form.serviceName}</option>
+            )}
+          </select>
+          <input
+            type="text"
+            placeholder="Importo Lordo € *"
+            value={form.grossAmount}
+            onChange={(e) => setForm({ ...form, grossAmount: e.target.value })}
+            required
+            style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)', fontWeight: 700 }}
           />
           <select
             value={form.locationName}
             onChange={(e) => setForm({ ...form, locationName: e.target.value })}
-            style={{ padding: 8, borderRadius: 7, border: '1px solid var(--border)' }}
+            style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
           >
             <option value="">Sede...</option>
             {(studioSettings.locations || []).map((l) => (
-              <option key={l.id} value={l.name}>{l.name}</option>
+              <option key={l.id || l.name} value={l.name}>{l.name}</option>
             ))}
           </select>
-          <input
-            type="text"
-            list="mariapp-service-presets"
-            placeholder="Prestazione"
-            value={form.service}
-            onChange={(e) => setForm({ ...form, service: e.target.value })}
-            style={{ padding: 8, borderRadius: 7, border: '1px solid var(--border)' }}
-          />
-          <datalist id="mariapp-service-presets">
-            {SERVICE_PRESETS.map((s) => (
-              <option key={s} value={s} />
-            ))}
-          </datalist>
-          <input
-            type="text"
-            placeholder="Importo Lordo (€)"
-            value={form.grossAmount}
-            onChange={(e) => setForm({ ...form, grossAmount: e.target.value })}
-            style={{ padding: 8, borderRadius: 7, border: '1px solid var(--border)', fontWeight: 600 }}
-          />
-          <input
-            type="number"
-            min="0"
-            max="90"
-            title="Trattenuta struttura/clinica % per questa prestazione"
-            placeholder="Trattenuta %"
-            value={form.structureFeePct}
-            onChange={(e) => setForm({ ...form, structureFeePct: e.target.value })}
-            style={{ padding: 8, borderRadius: 7, border: '1px solid var(--border)' }}
-          />
           <select
             value={form.paymentMethod}
             onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })}
-            style={{ padding: 8, borderRadius: 7, border: '1px solid var(--border)' }}
+            style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
           >
-            <option value="POS / Carta (tracciabile)">POS / Carta</option>
-            <option value="Bonifico bancario">Bonifico</option>
-            <option value="Cassa Ospedale / ALPI">Cassa Ospedale / ALPI</option>
+            <option value="POS / Carta">POS / Carta</option>
+            <option value="Bonifico">Bonifico</option>
+            <option value="Cassa Aziendale / CUP">Cassa Aziendale / CUP</option>
             <option value="Contanti">Contanti</option>
           </select>
-        </div>
-
-        <div style={{ fontSize: '0.84rem', padding: '8px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid var(--border)', marginBottom: 12 }}>
-          Anteprima calcolo: <strong>Lordo {euro(previewCalc.gross)}</strong> → Trattenuta struttura ({form.structureFeePct || 0}%): <strong>-{euro(previewCalc.structureFee)}</strong> → Tasse stimate ({cfg.estimatedTaxPct}%): <strong>-{euro(previewCalc.estTax)}</strong> → <strong style={{ color: '#15803d' }}>Netto stimato: {euro(previewCalc.net)}</strong>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary" onClick={handleSaveOnly}>
-            <Save size={15} /> Salva nel Registro (Intramoenia / Conteggio)
-          </button>
-          <button type="button" className="btn" onClick={handleSaveAndPdf}>
-            <Download size={15} /> Salva + Ricevuta PDF
-          </button>
-          <button type="button" className="btn" onClick={handleSendToFic} disabled={busyFic}>
-            <Send size={15} /> {busyFic ? 'Invio...' : 'Invia a Fatture in Cloud'}
-          </button>
-          <button type="button" className="btn" onClick={handleCopyFiscal}>
-            <Copy size={15} /> Copia dati fiscali
+          <button type="submit" className="btn btn-primary">
+            <Plus size={15} /> Registra
           </button>
         </div>
+      </form>
 
-        {msg && <p style={{ marginTop: 10, fontSize: '0.86rem' }}>{msg}</p>}
-      </div>
-
-      {/* Storico Annuo */}
+      {/* Elenco movimenti */}
       <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-          <h2 style={{ margin: 0 }}>Registro Prestazioni ({filteredEntries.length})</h2>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(e.target.value)}
-              style={{ padding: 7, borderRadius: 6, border: '1px solid var(--border)' }}
-            >
-              {availableYears.map((y) => (
-                <option key={y} value={y}>Anno {y}</option>
-              ))}
-            </select>
-            <select
-              value={selectedLocation}
-              onChange={(e) => setSelectedLocation(e.target.value)}
-              style={{ padding: 7, borderRadius: 6, border: '1px solid var(--border)' }}
-            >
-              <option value="">Tutte le sedi</option>
-              {(studioSettings.locations || []).map((l) => (
-                <option key={l.id} value={l.name}>{l.name}</option>
-              ))}
-            </select>
-            <button type="button" className="btn" onClick={handleExportCsv} disabled={filteredEntries.length === 0}>
-              <FileSpreadsheet size={15} /> Esporta CSV
-            </button>
-          </div>
-        </div>
+        <h2 style={{ marginBottom: 12 }}>
+          {currentMode === 'intramoenia'
+            ? `Registro Intramoenia ${selectedYear} (${visibleEntries.length})`
+            : `Ricevute & Prestazioni P.IVA ${selectedYear} (${visibleEntries.length})`}
+        </h2>
 
-        {filteredEntries.length === 0 ? (
-          <p className="muted">Nessuna prestazione registrata per il {selectedYear}.</p>
+        {visibleEntries.length === 0 ? (
+          <p className="muted">Nessuna prestazione registrata per questo anno.</p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {filteredEntries.map((e) => {
-              const calc = calcEntryAmounts(e.grossAmount, e.structureFeePct, e.estimatedTaxPct ?? cfg.estimatedTaxPct);
-              return (
-                <div
-                  key={e.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: 10,
-                    padding: '10px 12px',
-                    border: '1px solid var(--border)',
-                    borderRadius: 8,
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 700 }}>
-                      {e.lastName.toUpperCase()} {e.firstName} — <span style={{ fontWeight: 500 }}>{e.service}</span>
-                    </div>
-                    <div className="muted" style={{ fontSize: '0.8rem', marginTop: 2 }}>
-                      {e.date}
-                      {e.locationName ? ` · ${e.locationName}` : ''}
-                      {e.fiscalCode ? ` · CF: ${e.fiscalCode}` : ''}
-                      {e.paymentMethod ? ` · ${e.paymentMethod}` : ''}
-                    </div>
+            {visibleEntries.map((en) => (
+              <div
+                key={en.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  padding: '10px 12px',
+                  border: '1px solid var(--border)',
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 700 }}>
+                    {en.receiptNumber ? `[Ric. ${en.receiptNumber}] ` : ''}
+                    {en.patientName} — <span style={{ color: '#0f172a' }}>{formatEur(en.grossAmount)}</span>
                   </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    <div style={{ textAlign: 'right', fontSize: '0.84rem' }}>
-                      <div>Lordo: <strong>{euro(calc.gross)}</strong></div>
-                      <div style={{ color: '#15803d', fontWeight: 600 }}>Netto stimato: {euro(calc.net)}</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => downloadReceiptPdf(e, { ...studioSettings, ...cfg })}
-                      title="Scarica Ricevuta PDF"
-                      style={{ padding: 7 }}
-                    >
-                      <Download size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => persistEntries(entries.filter((x) => x.id !== e.id))}
-                      title="Elimina riga"
-                      style={{ padding: 7 }}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                  <div className="muted" style={{ fontSize: '0.82rem', display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 2 }}>
+                    <span>{formatDateIt(en.date)}</span>
+                    <span>{en.serviceName}</span>
+                    {en.locationName && <span>Sede: {en.locationName}</span>}
+                    {en.fiscalCode && <span>CF: {en.fiscalCode}</span>}
+                    {en.paymentMethod && <span>{en.paymentMethod}</span>}
                   </div>
                 </div>
-              );
-            })}
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {currentMode === 'private' && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => downloadReceiptPdf(en, studioSettings)}
+                        style={{ padding: '6px 10px', fontSize: '0.78rem' }}
+                      >
+                        <FileText size={13} /> Ricevuta PDF
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => handleCopyFiscalData(en)}
+                        style={{ padding: '6px 9px', fontSize: '0.78rem' }}
+                      >
+                        <Copy size={13} /> Copia dati
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => handleSendFicDraft(en)}
+                        disabled={busy}
+                        style={{ padding: '6px 9px', fontSize: '0.78rem' }}
+                      >
+                        <Send size={13} /> Fatture in Cloud
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => handleDeleteEntry(en.id)}
+                    title="Elimina voce"
+                    style={{ padding: 7 }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
