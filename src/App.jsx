@@ -55,16 +55,16 @@ const TAB_META = {
     subtitle: 'Consultazione storico referti salvati sul tuo Google Drive',
   },
   billing: {
-    title: 'Contabilità & Ricevute',
-    subtitle: 'Registro Intramoenia (Lordo/Netto annuo), Ricevute PDF e Fatture in Cloud',
+    title: 'Contabilità & Prestazioni',
+    subtitle: 'Gestione economica dedicata (Intramoenia ALPI / Partita IVA) collegata all’Agenda',
   },
   settings: {
     title: 'Impostazioni Studio',
-    subtitle: 'Carta intestata, sedi ambulatoriali, segreterie e chiave AI personale',
+    subtitle: 'Carta intestata, sedi ambulatoriali, tariffario, segreterie e chiave AI personale',
   },
   licenses: {
     title: 'Gestione Licenze Medici',
-    subtitle: 'Controllo accessi, creazione account medici, scadenze e moduli Pro',
+    subtitle: 'Controllo accessi, creazione account medici, scadenze e profili contabili',
   },
 };
 
@@ -103,6 +103,14 @@ function getInviteParams() {
   } catch {
     return { sec: '', doc: '', hasInvite: false };
   }
+}
+
+function resolveBillingProfile(lic) {
+  if (!lic) return 'none';
+  if (lic.role === 'owner') return 'both';
+  if (lic.billingProfile && lic.billingProfile !== 'none') return lic.billingProfile;
+  if (lic.proBilling) return 'intramoenia';
+  return 'none';
 }
 
 export default function App() {
@@ -177,7 +185,8 @@ export default function App() {
       if (!lic.allowed) return;
 
       const isOwner = lic.role === 'owner';
-      const hasProBilling = isOwner || Boolean(lic.proBilling);
+      const billingProfile = resolveBillingProfile(lic);
+      const hasProBilling = billingProfile !== 'none';
       const baseDefaults = isOwner
         ? DEFAULT_STUDIO_SETTINGS
         : createBlankDoctorSettings(lic.email, lic.fullName);
@@ -470,7 +479,8 @@ export default function App() {
   }
 
   const isOwner = license.role === 'owner';
-  const hasProBilling = isOwner || Boolean(license.proBilling);
+  const billingProfile = resolveBillingProfile(license);
+  const hasProBilling = billingProfile !== 'none';
   const safeTab = activeTab === 'billing' && !hasProBilling ? 'agenda' : activeTab;
   const currentMeta = TAB_META[safeTab] || TAB_META.agenda;
   const todayLabel = new Date().toLocaleDateString('it-IT', {
@@ -629,9 +639,11 @@ export default function App() {
         {safeTab === 'billing' && hasProBilling && (
           <BillingView
             entries={billingEntries}
+            visits={visits}
             studioSettings={studioSettings}
             currentReport={reportData}
             driveConnected={driveConnected}
+            billingProfile={billingProfile}
             onChangeEntries={setBillingEntries}
             onSaveStudioSettings={setStudioSettings}
           />
