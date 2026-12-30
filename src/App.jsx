@@ -12,6 +12,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  Users,
   X,
 } from 'lucide-react';
 import GmbLogoSvg from './components/GmbLogoSvg.jsx';
@@ -21,6 +22,7 @@ import PhoneScannerView from './components/scanner/PhoneScannerView.jsx';
 import StudioSettingsView from './components/settings/StudioSettingsView.jsx';
 import ReportEditor, { createEmptyReport } from './components/report/ReportEditor.jsx';
 import AgendaView from './components/agenda/AgendaView.jsx';
+import SecretaryPortalView from './components/agenda/SecretaryPortalView.jsx';
 import ArchiveView from './components/archive/ArchiveView.jsx';
 import BillingView from './components/billing/BillingView.jsx';
 import LicenseManagerView from './components/admin/LicenseManagerView.jsx';
@@ -33,6 +35,11 @@ import {
   loadJsonFile,
 } from './engine/googleDrive.js';
 import { fetchMyLicense } from './engine/licenseClient.js';
+import {
+  loadSecretarySession,
+  clearSecretarySession,
+  loginAsSecretary,
+} from './engine/secretaryClient.js';
 
 const TAB_META = {
   agenda: {
@@ -87,7 +94,28 @@ function loadLocalJson(key, fallback) {
   return fallback;
 }
 
+function getInviteParams() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const sec = (params.get('sec') || '').trim();
+    const doc = (params.get('doc') || '').trim();
+    return { sec, doc, hasInvite: Boolean(sec || doc) };
+  } catch {
+    return { sec: '', doc: '', hasInvite: false };
+  }
+}
+
 export default function App() {
+  const invite = getInviteParams();
+
+  const [secretarySession, setSecretarySession] = useState(() => loadSecretarySession());
+  const [showSecretaryLogin, setShowSecretaryLogin] = useState(() => invite.hasInvite);
+  const [secEmail, setSecEmail] = useState(() => invite.sec);
+  const [secDoctor, setSecDoctor] = useState(() => invite.doc);
+  const [secCode, setSecCode] = useState('');
+  const [secBusy, setSecBusy] = useState(false);
+  const [secError, setSecError] = useState('');
+
   const [activeTab, setActiveTab] = useState('agenda');
   const [mobileMode, setMobileMode] = useState(null);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -111,6 +139,33 @@ export default function App() {
     localStorage.removeItem('mariapp_google_token_exp');
     localStorage.removeItem('mariapp_google_consented');
     window.location.reload();
+  };
+
+  const handleSecretaryLogout = () => {
+    clearSecretarySession();
+    setSecretarySession(null);
+    setSecCode('');
+  };
+
+  const handleSecretaryLogin = async (e) => {
+    e.preventDefault();
+    setSecBusy(true);
+    setSecError('');
+    try {
+      const session = await loginAsSecretary({
+        secretaryEmail: secEmail.trim(),
+        doctorEmail: secDoctor.trim(),
+        accessCode: secCode.trim().toUpperCase(),
+      });
+      setSecretarySession(session);
+      if (window.location.search) {
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    } catch (err) {
+      setSecError(err.message);
+    } finally {
+      setSecBusy(false);
+    }
   };
 
   const verifyAndSync = async () => {
@@ -177,7 +232,7 @@ export default function App() {
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
 
-    if (isDriveConnected()) {
+    if (isDriveConnected() && !loadSecretarySession()) {
       verifyAndSync();
     }
 
@@ -225,33 +280,120 @@ export default function App() {
     setActiveTab('report');
   };
 
+  // Portale isolato per la Segreteria (senza Gmail, solo Agenda)
+  if (secretarySession) {
+    return (
+      <SecretaryPortalView
+        session={secretarySession}
+        onLogout={handleSecretaryLogout}
+      />
+    );
+  }
+
   if (!driveConnected) {
     return (
       <div className="mobile-chooser">
         <GmbLogoSvg width={104} />
-        <div className="card" style={{ maxWidth: 420, width: '100%', textAlign: 'center', marginTop: 8 }}>
+        <div className="card" style={{ maxWidth: 430, width: '100%', textAlign: 'center', marginTop: 8 }}>
           <h1 style={{ fontSize: '1.35rem', marginBottom: 6 }}>MariApp</h1>
-          <p className="muted" style={{ marginBottom: 18 }}>
-            Accedi con il tuo account Google autorizzato per aprire l’ambulatorio e collegare il tuo Google Drive personale.
-          </p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handleConnectDrive}
-            style={{ width: '100%', padding: '12px 16px', marginBottom: 10 }}
-          >
-            <LogIn size={16} /> Accedi con Google
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setShowInstallModal(true)}
-            style={{ width: '100%' }}
-          >
-            <QrCode size={15} /> Installa App / QR Code
-          </button>
-          {licenseError && (
-            <p style={{ marginTop: 12, fontSize: '0.84rem', color: 'var(--danger)' }}>{licenseError}</p>
+
+          {!showSecretaryLogin ? (
+            <>
+              <p className="muted" style={{ marginBottom: 18 }}>
+                Accedi con il tuo account Google autorizzato per aprire l’ambulatorio e collegare il tuo Google Drive personale.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleConnectDrive}
+                style={{ width: '100%', padding: '12px 16px', marginBottom: 10 }}
+              >
+                <LogIn size={16} /> Accedi con Google (Medico)
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setSecError('');
+                  setShowSecretaryLogin(true);
+                }}
+                style={{ width: '100%', marginBottom: 10 }}
+              >
+                <Users size={15} /> Accesso Segreteria (senza Gmail)
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setShowInstallModal(true)}
+                style={{ width: '100%' }}
+              >
+                <QrCode size={15} /> Installa App / QR Code
+              </button>
+              {licenseError && (
+                <p style={{ marginTop: 12, fontSize: '0.84rem', color: 'var(--danger)' }}>{licenseError}</p>
+              )}
+            </>
+          ) : (
+            <form onSubmit={handleSecretaryLogin} style={{ textAlign: 'left' }}>
+              <p className="muted" style={{ marginBottom: 14, textAlign: 'center' }}>
+                Inserisci la tua email aziendale, l’email del medico e il codice di invito ricevuto.
+              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 14 }}>
+                <input
+                  type="email"
+                  placeholder="Email segreteria (anche non-Gmail)"
+                  value={secEmail}
+                  onChange={(e) => setSecEmail(e.target.value)}
+                  required
+                  style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid var(--border)' }}
+                />
+                <input
+                  type="email"
+                  placeholder="Email Google del medico"
+                  value={secDoctor}
+                  onChange={(e) => setSecDoctor(e.target.value)}
+                  required
+                  style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid var(--border)' }}
+                />
+                <input
+                  type="text"
+                  placeholder="Codice di accesso (es. ABCD-1234)"
+                  value={secCode}
+                  onChange={(e) => setSecCode(e.target.value.toUpperCase())}
+                  required
+                  style={{
+                    width: '100%',
+                    padding: 10,
+                    borderRadius: 8,
+                    border: '1px solid var(--border)',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.06em',
+                    fontWeight: 600,
+                  }}
+                />
+              </div>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={secBusy}
+                style={{ width: '100%', padding: '11px 16px', marginBottom: 8 }}
+              >
+                <Users size={15} /> {secBusy ? 'Accesso in corso...' : 'Entra in Agenda Segreteria'}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setShowSecretaryLogin(false)}
+                style={{ width: '100%' }}
+              >
+                Torna all’accesso Medico
+              </button>
+              {secError && (
+                <p style={{ marginTop: 10, fontSize: '0.84rem', color: 'var(--danger)', textAlign: 'center' }}>
+                  {secError}
+                </p>
+              )}
+            </form>
           )}
         </div>
         {showInstallModal && (
