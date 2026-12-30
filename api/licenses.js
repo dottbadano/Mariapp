@@ -1,31 +1,11 @@
-const OWNER_EMAIL = 'dott.badano@gmail.com';
-
-async function verifyGoogleUser(authHeader) {
-  const token = String(authHeader || '').replace(/^Bearer\s+/i, '').trim();
-  if (!token) throw new Error('Token Google mancante.');
-
-  const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error('Sessione Google non valida o scaduta.');
-
-  const info = await res.json();
-  const email = String(info.email || '').trim().toLowerCase();
-  if (!email) throw new Error('Email account Google non disponibile.');
-
-  return { email, name: info.name || '' };
-}
+const OWNER_EMAILS = ['dott.badano@gmail.com'];
+const VALID_PROFILES = ['none', 'intramoenia', 'private', 'both'];
 
 function getSupabaseConfig() {
   const url = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (!url || !key) {
-    throw new Error('Variabili SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY non configurate su Vercel.');
-  }
-  if (key.startsWith('sb_publishable_')) {
-    throw new Error(
-      'In SUPABASE_SERVICE_ROLE_KEY hai incollato la chiave Publishable (sb_publishable_...). Sostituiscila con la Secret key (sb_secret_... oppure service_role).'
-    );
+    throw new Error('Variabili SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY mancanti su Vercel.');
   }
   return { url, key };
 }
@@ -44,6 +24,7 @@ async function sbFetch(path, options = {}) {
       ...(options.headers || {}),
     },
   });
+
   const text = await res.text();
   let data = null;
   try {
@@ -51,144 +32,200 @@ async function sbFetch(path, options = {}) {
   } catch {
     data = text;
   }
+
   if (!res.ok) {
     const msg = typeof data === 'object' && data?.message ? data.message : String(data || res.status);
-    throw new Error(`Errore Supabase (${res.status}): ${msg}`);
+    throw new Error(`Supabase (${res.status}): ${msg}`);
   }
   return data;
 }
 
-function evaluateLicense(email, row) {
-  if (email === OWNER_EMAIL) {
-    return {
-      allowed: true,
-      role: 'owner',
-      email,
-      fullName: row?.full_name || 'Dott. Gian Maria Badano',
-      status: 'active',
-      expiresAt: null,
-      daysLeft: null,
-      proBilling: true,
-      reason: 'ok',
-    };
-  }
+async function verifyGoogleUser(authHeader) {
+  const token = String(authHeader || '').replace(/^Bearer\s+/i, '').trim();
+  if (!token) throw new Error('Token Google mancante.');
 
-  if (!row) {
-    return { allowed: false, role: 'guest', email, proBilling: false, reason: 'not_found' };
-  }
+  const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error('Sessione Google scaduta. Riaccedi con Google.');
 
-  const proBilling = Boolean(row.pro_billing);
+  const info = await res.json();
+  const email = String(info.email || '').trim().toLowerCase();
+  if (!email) throw new Error('Email Google non disponibile.');
+  return { email, name: info.name || '' };
+}
 
-  if (row.status !== 'active') {
-    return {
-      allowed: false,
-      role: row.role || 'doctor',
-      email,
-      fullName: row.full_name || '',
-      expiresAt: row.expires_at || null,
-      proBilling,
-      reason: 'suspended',
-    };
-  }
+function normalizeBillingProfile(rawProfile, rawProBilling) {
+  const clean = String(rawProfile || '').trim().toLowerCase();
+  if (VALID_PROFILES.includes(clean)) return clean;
+  if (rawProBilling === true) return 'intramoenia';
+  return 'none';
+}
 
-  if (row.expires_at) {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    if (row.expires_at < todayStr) {
-      return {
-        allowed: false,
-        role: row.role || 'doctor',
-        email,
-        fullName: row.full_name || '',
-        expiresAt: row.expires_at,
-        daysLeft: 0,
-        proBilling,
-        reason: 'expired',
-      };
-    }
-    const diffMs = new Date(`${row.expires_at}T23:59:59Z`).getTime() - Date.now();
-    const daysLeft = Math.max(0, Math.ceil(diffMs / 86400000));
-    return {
-      allowed: true,
-      role: row.role || 'doctor',
-      email,
-      fullName: row.full_name || '',
-      status: 'active',
-      expiresAt: row.expires_at,
-      daysLeft,
-      proBilling,
-      reason: 'ok',
-    };
-  }
-
-  return {
-    allowed: true,
-    role: row.role || 'doctor',
-    email,
-    fullName: row.full_name || '',
-    status: 'active',
-    expiresAt: null,
-    daysLeft: null,
-    proBilling,
-    reason: 'ok',
-  };
+function computeDaysLeft(expiresAt) {
+  if (!expiresAt) return null;
+  const exp = new Date(`${String(expiresAt).slice(0, 10)}T23:59:59`);
+  if (Number.isNaN(exp.getTime())) return null;
+  const diffMs = exp.getTime() - Date.now();
+  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
 }
 
 export default async function handler(req, res) {
   try {
     const user = await verifyGoogleUser(req.headers.authorization);
-    const isOwner = user.email === OWNER_EMAIL;
-    const action = req.query?.action || 'me';
+    const isOwner = OWNER_EMAILS.includes(user.email);
+    const action = String(req.query?.action || '').trim();
+    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
 
+    // 1. Verifica della propria licenza al login
     if (req.method === 'GET' && action === 'me') {
       const rows = await sbFetch(
         `mariapp_licenses?email=eq.${encodeURIComponent(user.email)}&select=*`
       );
-      const lic = evaluateLicense(user.email, Array.isArray(rows) ? rows[0] : null);
-      return res.status(200).json(lic);
+      const row = Array.isArray(rows) ? rows[0] : null;
+
+      if (isOwner) {
+        return res.status(200).json({
+          allowed: true,
+          role: 'owner',
+          email: user.email,
+          fullName: row?.full_name || user.name || 'Dott. Gian Maria Badano',
+          status: 'active',
+          expiresAt: null,
+          daysLeft: null,
+          proBilling: true,
+          billingProfile: 'both',
+        });
+      }
+
+      if (!row) {
+        return res.status(200).json({
+          allowed: false,
+          reason: 'not_found',
+          email: user.email,
+          billingProfile: 'none',
+          proBilling: false,
+        });
+      }
+
+      if (row.status !== 'active') {
+        return res.status(200).json({
+          allowed: false,
+          reason: 'suspended',
+          email: user.email,
+          fullName: row.full_name || user.name,
+          billingProfile: 'none',
+          proBilling: false,
+        });
+      }
+
+      const daysLeft = computeDaysLeft(row.expires_at);
+      if (daysLeft !== null && daysLeft < 0) {
+        return res.status(200).json({
+          allowed: false,
+          reason: 'expired',
+          email: user.email,
+          fullName: row.full_name || user.name,
+          expiresAt: row.expires_at,
+          daysLeft,
+          billingProfile: 'none',
+          proBilling: false,
+        });
+      }
+
+      const billingProfile = normalizeBillingProfile(row.billing_profile, row.pro_billing);
+      return res.status(200).json({
+        allowed: true,
+        role: row.role || 'doctor',
+        email: user.email,
+        fullName: row.full_name || user.name,
+        status: row.status,
+        expiresAt: row.expires_at || null,
+        daysLeft,
+        billingProfile,
+        proBilling: billingProfile !== 'none',
+      });
     }
 
+    // Da qui in poi solo Owner
     if (!isOwner) {
-      return res.status(403).json({ error: 'Operazione riservata al proprietario della piattaforma.' });
+      return res.status(403).json({ error: 'Operazione riservata al Master.' });
     }
 
+    // 2. Elenco completo licenze
     if (req.method === 'GET' && action === 'list') {
       const rows = await sbFetch('mariapp_licenses?select=*&order=created_at.desc');
-      return res.status(200).json({ licenses: Array.isArray(rows) ? rows : [] });
+      const normalized = (Array.isArray(rows) ? rows : []).map((r) => {
+        const bp = OWNER_EMAILS.includes(String(r.email || '').toLowerCase())
+          ? 'both'
+          : normalizeBillingProfile(r.billing_profile, r.pro_billing);
+        return {
+          ...r,
+          billing_profile: bp,
+          pro_billing: bp !== 'none',
+        };
+      });
+      return res.status(200).json({ licenses: normalized });
     }
 
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
-
+    // 3. Crea o aggiorna licenza medico
     if (req.method === 'POST') {
       const email = String(body.email || '').trim().toLowerCase();
       if (!email || !email.includes('@')) {
-        return res.status(400).json({ error: 'Inserisci un indirizzo email Gmail valido.' });
+        return res.status(400).json({ error: 'Inserisci un indirizzo email valido.' });
       }
+      const billingProfile = OWNER_EMAILS.includes(email)
+        ? 'both'
+        : normalizeBillingProfile(body.billing_profile ?? body.billingProfile, body.pro_billing ?? body.proBilling);
+
       const payload = {
         email,
-        full_name: String(body.fullName || '').trim(),
-        role: email === OWNER_EMAIL ? 'owner' : 'doctor',
-        status: body.status === 'suspended' ? 'suspended' : 'active',
-        expires_at: body.expiresAt ? String(body.expiresAt).slice(0, 10) : null,
-        pro_billing: email === OWNER_EMAIL ? true : Boolean(body.proBilling),
+        full_name: String(body.full_name ?? body.fullName ?? '').trim(),
+        role: OWNER_EMAILS.includes(email) ? 'owner' : (body.role || 'doctor'),
+        status: body.status || 'active',
+        expires_at: body.expires_at || body.expiresAt || null,
         notes: String(body.notes || '').trim(),
+        billing_profile: billingProfile,
+        pro_billing: billingProfile !== 'none',
       };
+
       const saved = await sbFetch('mariapp_licenses?on_conflict=email', {
         method: 'POST',
         headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
         body: JSON.stringify(payload),
       });
+
       return res.status(200).json({ ok: true, license: Array.isArray(saved) ? saved[0] : saved });
     }
 
+    // 4. Modifica rapida licenza (scadenza, stato, profilo contabilità)
     if (req.method === 'PATCH') {
       const id = String(body.id || '').trim();
       if (!id) return res.status(400).json({ error: 'ID licenza mancante.' });
+
       const patch = {};
+      if (body.full_name !== undefined || body.fullName !== undefined) {
+        patch.full_name = String(body.full_name ?? body.fullName ?? '').trim();
+      }
       if (body.status !== undefined) patch.status = body.status;
-      if (body.expiresAt !== undefined) patch.expires_at = body.expiresAt || null;
-      if (body.proBilling !== undefined) patch.pro_billing = Boolean(body.proBilling);
-      if (body.fullName !== undefined) patch.full_name = String(body.fullName).trim();
-      if (body.notes !== undefined) patch.notes = String(body.notes).trim();
+      if (body.expires_at !== undefined || body.expiresAt !== undefined) {
+        patch.expires_at = body.expires_at !== undefined ? body.expires_at : body.expiresAt;
+      }
+      if (body.notes !== undefined) patch.notes = String(body.notes || '').trim();
+
+      if (
+        body.billing_profile !== undefined ||
+        body.billingProfile !== undefined ||
+        body.pro_billing !== undefined ||
+        body.proBilling !== undefined
+      ) {
+        const bp = normalizeBillingProfile(
+          body.billing_profile ?? body.billingProfile,
+          body.pro_billing ?? body.proBilling
+        );
+        patch.billing_profile = bp;
+        patch.pro_billing = bp !== 'none';
+      }
 
       const updated = await sbFetch(`mariapp_licenses?id=eq.${encodeURIComponent(id)}`, {
         method: 'PATCH',
@@ -198,15 +235,25 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, license: Array.isArray(updated) ? updated[0] : updated });
     }
 
+    // 5. Elimina licenza (impedisce di eliminare il Master)
     if (req.method === 'DELETE') {
       const id = String(req.query?.id || body.id || '').trim();
       if (!id) return res.status(400).json({ error: 'ID licenza mancante.' });
-      await sbFetch(`mariapp_licenses?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+      const check = await sbFetch(`mariapp_licenses?id=eq.${encodeURIComponent(id)}&select=email`);
+      const targetEmail = String(check?.[0]?.email || '').toLowerCase();
+      if (OWNER_EMAILS.includes(targetEmail)) {
+        return res.status(400).json({ error: 'Non è possibile eliminare l’account Master.' });
+      }
+
+      await sbFetch(`mariapp_licenses?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
       return res.status(200).json({ ok: true });
     }
 
-    return res.status(405).json({ error: 'Metodo non consentito.' });
+    return res.status(405).json({ error: 'Azione o metodo non supportato.' });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Errore verifica licenze.' });
+    return res.status(500).json({ error: err.message || 'Errore gestione licenze.' });
   }
 }
