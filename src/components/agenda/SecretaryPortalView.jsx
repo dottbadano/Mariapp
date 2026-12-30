@@ -1,15 +1,50 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Plus, Trash2, RefreshCw, LogOut, Clock, MapPin, ShieldCheck } from 'lucide-react';
+import {
+  Calendar,
+  Plus,
+  Trash2,
+  RefreshCw,
+  LogOut,
+  Clock,
+  MapPin,
+  ShieldCheck,
+  Ticket,
+  CalendarPlus,
+  MessageCircle,
+  Mail,
+  Share2,
+} from 'lucide-react';
 import { decodeCodiceFiscale } from '../../engine/codiceFiscale.js';
 import { fetchSecretaryAgenda, saveSecretaryAgenda } from '../../engine/secretaryClient.js';
+import {
+  downloadAppointmentTicketPdf,
+  downloadAppointmentIcs,
+  openAppointmentWhatsApp,
+  openAppointmentEmail,
+  shareTicketFileIfSupported,
+} from '../../engine/appointmentTicket.js';
+
+const FALLBACK_SERVICES = [
+  { id: 'srv-1', name: 'Prima visita urologica', price: 150, durationMin: 30, prepNotes: '' },
+  { id: 'srv-2', name: 'Visita urologica di controllo', price: 100, durationMin: 20, prepNotes: '' },
+];
 
 export default function SecretaryPortalView({ session, onLogout }) {
   const [visits, setVisits] = useState([]);
   const [locations, setLocations] = useState(session.locations || []);
+  const [services, setServices] = useState(FALLBACK_SERVICES);
+  const [doctorInfo, setDoctorInfo] = useState({
+    doctorName: session.doctorName || session.doctorEmail,
+    specialty: '',
+    phone: '',
+    email: session.doctorEmail,
+    locations: session.locations || [],
+  });
   const [filterDate, setFilterDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
+  const [lastBooked, setLastBooked] = useState(null);
 
   const assignedLocation = session.locationName || '';
 
@@ -22,7 +57,11 @@ export default function SecretaryPortalView({ session, onLogout }) {
     sex: 'M',
     birthDate: '',
     phone: '',
+    serviceId: '',
     visitType: 'Prima visita urologica',
+    price: '150',
+    durationMin: 30,
+    prepNotes: '',
     locationName: assignedLocation || session.locations?.[0]?.name || '',
   });
 
@@ -32,9 +71,36 @@ export default function SecretaryPortalView({ session, onLogout }) {
     try {
       const data = await fetchSecretaryAgenda(session.token);
       setVisits(data.visits || []);
-      if (Array.isArray(data.locations) && data.locations.length) {
-        setLocations(data.locations);
+
+      const nextLocs = Array.isArray(data.locations) && data.locations.length
+        ? data.locations
+        : session.locations || [];
+      setLocations(nextLocs);
+
+      const nextServices = Array.isArray(data.services) && data.services.length
+        ? data.services
+        : FALLBACK_SERVICES;
+      setServices(nextServices);
+
+      if (data.doctorInfo) {
+        setDoctorInfo({
+          ...data.doctorInfo,
+          locations: nextLocs,
+        });
       }
+
+      setForm((prev) => {
+        const firstSrv = nextServices[0];
+        return {
+          ...prev,
+          locationName: assignedLocation || prev.locationName || nextLocs[0]?.name || '',
+          serviceId: prev.serviceId || firstSrv?.id || '',
+          visitType: prev.serviceId ? prev.visitType : firstSrv?.name || prev.visitType,
+          price: prev.serviceId ? prev.price : String(firstSrv?.price ?? prev.price),
+          durationMin: prev.serviceId ? prev.durationMin : firstSrv?.durationMin || 30,
+          prepNotes: prev.serviceId ? prev.prepNotes : firstSrv?.prepNotes || '',
+        };
+      });
     } catch (err) {
       setMsg(err.message);
     } finally {
@@ -45,6 +111,22 @@ export default function SecretaryPortalView({ session, onLogout }) {
   useEffect(() => {
     loadAgenda();
   }, []);
+
+  const handleServiceSelect = (serviceId) => {
+    const found = services.find((s) => s.id === serviceId);
+    if (!found) {
+      setForm((prev) => ({ ...prev, serviceId: '' }));
+      return;
+    }
+    setForm((prev) => ({
+      ...prev,
+      serviceId: found.id,
+      visitType: found.name,
+      price: String(found.price ?? 0),
+      durationMin: found.durationMin || 30,
+      prepNotes: found.prepNotes || '',
+    }));
+  };
 
   const handleCfChange = (val) => {
     const clean = val.toUpperCase().replace(/\s+/g, '');
@@ -78,15 +160,33 @@ export default function SecretaryPortalView({ session, onLogout }) {
   const handleAdd = async (e) => {
     e.preventDefault();
     if (!form.lastName.trim()) return;
+    const locName = assignedLocation || form.locationName;
+    const locObj = locations.find((l) => l.name === locName);
+    const numericPrice = Number(String(form.price).replace(',', '.')) || 0;
+
     const newVisit = {
-      ...form,
       id: `sec-${Date.now()}`,
+      date: form.date,
+      time: form.time,
       lastName: form.lastName.trim(),
       firstName: form.firstName.trim(),
       fiscalCode: form.fiscalCode.trim().toUpperCase(),
-      locationName: assignedLocation || form.locationName,
+      sex: form.sex,
+      birthDate: form.birthDate,
+      phone: form.phone.trim(),
+      visitType: form.visitType.trim() || 'Visita specialistica',
+      price: numericPrice,
+      durationMin: Number(form.durationMin) || 30,
+      prepNotes: form.prepNotes || '',
+      locationName: locName,
+      locationAddress: locObj?.address || '',
     };
-    await persist([...visits, newVisit], `Appuntamento salvato sul Drive del medico: ${newVisit.lastName} ${newVisit.firstName}`);
+
+    await persist(
+      [...visits, newVisit],
+      `Appuntamento salvato sul Drive del medico: ${newVisit.lastName} ${newVisit.firstName}. Ora puoi inviare il biglietto al paziente qui sotto.`
+    );
+    setLastBooked(newVisit);
     setForm((prev) => ({
       ...prev,
       lastName: '',
@@ -99,7 +199,19 @@ export default function SecretaryPortalView({ session, onLogout }) {
 
   const handleRemove = async (id) => {
     const next = visits.filter((v) => v.id !== id);
+    if (lastBooked?.id === id) setLastBooked(null);
     await persist(next, 'Appuntamento rimosso dall’Agenda.');
+  };
+
+  const handleSharePdf = async (visit) => {
+    try {
+      const shared = await shareTicketFileIfSupported(visit, doctorInfo);
+      if (!shared) {
+        setMsg(`Biglietto PDF scaricato per ${visit.lastName}: ora puoi allegarlo su WhatsApp o Email.`);
+      }
+    } catch {
+      downloadAppointmentTicketPdf(visit, doctorInfo);
+    }
   };
 
   const filtered = visits
@@ -113,7 +225,7 @@ export default function SecretaryPortalView({ session, onLogout }) {
           <div>
             <div className="brand-title">MariApp · Portale Segreteria</div>
             <div className="brand-sub">
-              Agenda di {session.doctorName}
+              Agenda di {doctorInfo.doctorName}
               {assignedLocation ? ` · Sede: ${assignedLocation}` : ' · Tutte le sedi'}
             </div>
           </div>
@@ -135,14 +247,57 @@ export default function SecretaryPortalView({ session, onLogout }) {
       <main className="main-content">
         <div className="page-header">
           <div>
-            <h1 className="page-title">Gestione Appuntamenti</h1>
+            <h1 className="page-title">Gestione Appuntamenti &amp; Biglietti Paziente</h1>
             <p className="page-subtitle">
-              Le modifiche vengono salvate direttamente nell’Agenda sul Google Drive del medico.
+              Prenota con il tariffario del medico e invia subito il biglietto PDF + promemoria calendario su WhatsApp o Email.
             </p>
           </div>
         </div>
 
         {msg && <div className="status-banner">{msg}</div>}
+
+        {/* Barra rapida invio biglietto subito dopo la prenotazione */}
+        {lastBooked && (
+          <div
+            className="card"
+            style={{
+              background: '#f0fdf4',
+              borderColor: '#bbf7d0',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, color: '#15803d' }}>
+                Biglietto pronto per {lastBooked.lastName.toUpperCase()} {lastBooked.firstName}
+              </div>
+              <div style={{ fontSize: '0.82rem', color: '#166534' }}>
+                {lastBooked.date} · {lastBooked.time} — {lastBooked.visitType}
+                {Number(lastBooked.price) > 0 ? ` (€ ${Number(lastBooked.price).toFixed(2).replace('.', ',')})` : ''}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-primary" onClick={() => downloadAppointmentTicketPdf(lastBooked, doctorInfo)}>
+                <Ticket size={14} /> Scarica Biglietto PDF
+              </button>
+              <button type="button" className="btn" onClick={() => downloadAppointmentIcs(lastBooked, doctorInfo)}>
+                <CalendarPlus size={14} /> File Calendario (.ics)
+              </button>
+              <button type="button" className="btn" onClick={() => openAppointmentWhatsApp(lastBooked, doctorInfo)}>
+                <MessageCircle size={14} /> WhatsApp
+              </button>
+              <button type="button" className="btn" onClick={() => openAppointmentEmail(lastBooked, doctorInfo)}>
+                <Mail size={14} /> Email
+              </button>
+              <button type="button" className="btn" onClick={() => handleSharePdf(lastBooked)} title="Condividi file PDF da mobile/tablet">
+                <Share2 size={14} /> Condividi PDF
+              </button>
+            </div>
+          </div>
+        )}
 
         <form onSubmit={handleAdd} className="card">
           <h2 style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
@@ -201,18 +356,35 @@ export default function SecretaryPortalView({ session, onLogout }) {
             />
             <input
               type="text"
-              placeholder="Telefono"
+              placeholder="Telefono (per WhatsApp)"
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
               style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
             />
+
+            {/* Selezione dal Tariffario del Medico */}
+            <select
+              value={form.serviceId}
+              onChange={(e) => handleServiceSelect(e.target.value)}
+              style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)', gridColumn: 'span 2' }}
+            >
+              <option value="">-- Seleziona dal Tariffario del medico --</option>
+              {services.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} — € {Number(s.price || 0).toFixed(2).replace('.', ',')} ({s.durationMin || 30} min)
+                </option>
+              ))}
+            </select>
+
             <input
               type="text"
-              placeholder="Tipo visita"
-              value={form.visitType}
-              onChange={(e) => setForm({ ...form, visitType: e.target.value })}
-              style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}
+              placeholder="Tariffa preimpostata €"
+              value={form.price}
+              onChange={(e) => setForm({ ...form, price: e.target.value })}
+              title="Tariffa preimpostata per la fattura"
+              style={{ padding: 8, borderRadius: 6, border: '1px solid var(--border)', fontWeight: 600 }}
             />
+
             {assignedLocation ? (
               <input
                 type="text"
@@ -232,6 +404,7 @@ export default function SecretaryPortalView({ session, onLogout }) {
                 ))}
               </select>
             )}
+
             <button type="submit" className="btn btn-primary" disabled={saving}>
               <Plus size={15} /> {saving ? 'Salvataggio...' : 'Prenota'}
             </button>
@@ -278,7 +451,13 @@ export default function SecretaryPortalView({ session, onLogout }) {
                 >
                   <div>
                     <div style={{ fontWeight: 700 }}>
-                      {v.lastName.toUpperCase()} {v.firstName} ({v.sex}) — <span style={{ fontWeight: 500 }}>{v.visitType}</span>
+                      {v.lastName.toUpperCase()} {v.firstName} ({v.sex}) —{' '}
+                      <span style={{ fontWeight: 500 }}>{v.visitType}</span>
+                      {Number(v.price) > 0 && (
+                        <span className="badge" style={{ marginLeft: 8, fontSize: '0.74rem', padding: '2px 7px' }}>
+                          € {Number(v.price).toFixed(2).replace('.', ',')}
+                        </span>
+                      )}
                     </div>
                     <div className="muted" style={{ fontSize: '0.84rem', display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 2 }}>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -292,9 +471,55 @@ export default function SecretaryPortalView({ session, onLogout }) {
                       {v.phone && <span>Tel: {v.phone}</span>}
                     </div>
                   </div>
-                  <button type="button" className="btn" onClick={() => handleRemove(v.id)} disabled={saving} style={{ padding: 7 }}>
-                    <Trash2 size={14} />
-                  </button>
+
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => downloadAppointmentTicketPdf(v, doctorInfo)}
+                      title="Scarica Biglietto PDF stile treno"
+                      style={{ padding: '6px 9px', fontSize: '0.78rem' }}
+                    >
+                      <Ticket size={14} /> PDF
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => downloadAppointmentIcs(v, doctorInfo)}
+                      title="Scarica file Calendario .ics"
+                      style={{ padding: '6px 9px', fontSize: '0.78rem' }}
+                    >
+                      <CalendarPlus size={14} /> .ics
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => openAppointmentWhatsApp(v, doctorInfo)}
+                      title="Invia su WhatsApp con link calendario"
+                      style={{ padding: '6px 9px', fontSize: '0.78rem' }}
+                    >
+                      <MessageCircle size={14} /> WA
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => openAppointmentEmail(v, doctorInfo)}
+                      title="Invia via Email"
+                      style={{ padding: '6px 9px', fontSize: '0.78rem' }}
+                    >
+                      <Mail size={14} /> Mail
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => handleRemove(v.id)}
+                      disabled={saving}
+                      title="Elimina appuntamento"
+                      style={{ padding: 7 }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
