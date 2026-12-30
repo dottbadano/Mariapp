@@ -2,6 +2,7 @@ import crypto from 'crypto';
 
 const ROOT_FOLDER_NAME = 'MariApp Archivio Referti';
 const AGENDA_FILE_NAME = 'agenda_condivisa.json';
+const SETTINGS_FILE_NAME = 'studio_settings.json';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const UNLIMITED_EMAILS = ['dott.badano@gmail.com'];
@@ -192,6 +193,35 @@ async function readDoctorAgenda(accessToken) {
   return { rootId, fileId, visits: Array.isArray(json.visits) ? json.visits : [] };
 }
 
+// Legge solo i dati pubblici di studio e tariffario (mai chiavi API o dati privati)
+async function readDoctorPublicStudioInfo(accessToken, rootId) {
+  try {
+    const q = `name='${SETTINGS_FILE_NAME}' and '${rootId}' in parents and trashed=false`;
+    const res = await driveJsonFetch(
+      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name)`,
+      accessToken
+    );
+    const data = await res.json();
+    const fileId = data.files?.[0]?.id || null;
+    if (!fileId) return null;
+
+    const fileRes = await driveJsonFetch(`${DRIVE_API}/files/${fileId}?alt=media`, accessToken);
+    const s = await fileRes.json().catch(() => null);
+    if (!s || typeof s !== 'object') return null;
+
+    return {
+      doctorName: s.doctorName || '',
+      specialty: s.specialty || '',
+      phone: s.phone || '',
+      email: s.email || '',
+      locations: Array.isArray(s.locations) ? s.locations : [],
+      services: Array.isArray(s.services) ? s.services : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function writeDoctorAgenda(accessToken, rootId, fileId, visits) {
   const content = JSON.stringify(
     { updatedAt: new Date().toISOString(), visits },
@@ -300,13 +330,30 @@ export default async function handler(req, res) {
       const assignedLoc = sec.location_name || '';
 
       if (req.method === 'GET') {
+        const publicStudio = await readDoctorPublicStudioInfo(driveAccessToken, rootId);
         const visible = assignedLoc
           ? visits.filter((v) => v.locationName === assignedLoc)
           : visits;
+
+        const mergedLocations =
+          publicStudio?.locations?.length
+            ? publicStudio.locations
+            : Array.isArray(del.locations_json)
+            ? del.locations_json
+            : [];
+
         return res.status(200).json({
           visits: visible,
           locationName: assignedLoc,
-          locations: Array.isArray(del.locations_json) ? del.locations_json : [],
+          locations: mergedLocations,
+          services: publicStudio?.services || [],
+          doctorInfo: {
+            doctorName: publicStudio?.doctorName || del.doctor_name || session.doctorEmail,
+            specialty: publicStudio?.specialty || '',
+            phone: publicStudio?.phone || '',
+            email: publicStudio?.email || session.doctorEmail,
+            locations: mergedLocations,
+          },
         });
       }
 
